@@ -27,7 +27,7 @@ export function EmptyState({
 }) {
   return (
     <div className="flex flex-col items-center justify-center gap-4 py-12 px-4 text-center">
-      <span className="flex h-16 w-16 items-center justify-center rounded-3xl bg-zinc-100 text-zinc-400 shadow-2xs">
+      <span className="flex h-16 w-16 items-center justify-center rounded-3xl bg-zinc-100 text-slate-500 shadow-2xs">
         <Icon className="text-2xl" />
       </span>
       <div className="max-w-sm">
@@ -68,47 +68,48 @@ export function ErrorBanner({ message, onRetry }) {
 /**
  * StatusBadge — Canonical financial status indicators
  */
+const STATUS_STYLES = {
+  success: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  warning: 'bg-amber-50 text-amber-700 border-amber-200',
+  danger: 'bg-red-50 text-red-700 border-red-200',
+  info: 'bg-sky-50 text-sky-700 border-sky-200',
+  neutral: 'bg-zinc-100 text-slate-700 border-zinc-200',
+};
+
+const STATUS_MAP = {
+  paid: { label: 'Paid', tone: 'success', icon: 'check' },
+  settled: { label: 'Settled', tone: 'success', icon: 'check' },
+  finalized: { label: 'Archived', tone: 'success', icon: 'check' },
+  completed: { label: 'Completed', tone: 'success', icon: 'check' },
+  partial: { label: 'Partial', tone: 'warning', icon: 'hourglass' },
+  partially_paid: { label: 'Partial', tone: 'warning', icon: 'hourglass' },
+  creditor: { label: 'Gets back', tone: 'info', icon: 'dot' },
+  unpaid: { label: 'Unpaid', tone: 'danger', icon: 'dot' },
+  failed: { label: 'Failed', tone: 'danger', icon: 'cross' },
+  cancelled: { label: 'Cancelled', tone: 'danger', icon: 'cross' },
+  draft: { label: 'Draft', tone: 'neutral', icon: 'dot' },
+  pending: { label: 'Pending', tone: 'warning', icon: 'dot' },
+};
+
+/**
+ * StatusBadge — consistent pill for payment / split states.
+ */
 export function StatusBadge({ status = 'pending', className = '' }) {
-  const s = String(status).toLowerCase();
-  switch (s) {
-    case 'paid':
-    case 'settled':
-    case 'finalized':
-    case 'completed':
-      return (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700 border border-emerald-200 ${className}`}
-        >
-          <FaCheckCircle className="text-[10px]" /> Paid
-        </span>
-      );
-    case 'partial':
-    case 'partially_paid':
-      return (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700 border border-amber-200 ${className}`}
-        >
-          <FaHourglassHalf className="text-[10px]" /> Partial
-        </span>
-      );
-    case 'failed':
-    case 'cancelled':
-      return (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700 border border-red-200 ${className}`}
-        >
-          <FaTimesCircle className="text-[10px]" /> Failed
-        </span>
-      );
-    default:
-      return (
-        <span
-          className={`inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-3 py-1 text-xs font-semibold text-slate-700 border border-zinc-200 ${className}`}
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-slate-500" /> Pending
-        </span>
-      );
-  }
+  const meta = STATUS_MAP[String(status).toLowerCase()] || STATUS_MAP.pending;
+  const icon = meta.icon === 'check'
+    ? <FaCheckCircle className="text-[10px]" aria-hidden="true" />
+    : meta.icon === 'hourglass'
+      ? <FaHourglassHalf className="text-[10px]" aria-hidden="true" />
+      : meta.icon === 'cross'
+        ? <FaTimesCircle className="text-[10px]" aria-hidden="true" />
+        : <span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" aria-hidden="true" />;
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-3 py-1 text-xs font-semibold ${STATUS_STYLES[meta.tone]} ${className}`}
+    >
+      {icon} {meta.label}
+    </span>
+  );
 }
 
 /**

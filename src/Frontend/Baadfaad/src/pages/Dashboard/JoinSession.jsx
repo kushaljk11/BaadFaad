@@ -14,6 +14,7 @@ import TopBar from "../../components/layout/Dashboard/TopBar";
 import { FaLink, FaArrowRight, FaQrcode, FaStop, FaImage } from "react-icons/fa";
 import jsQR from "jsqr";
 import toast from "react-hot-toast";
+import { queryParam } from "../../utills/helper";
 
 export default function JoinSession() {
   const navigate = useNavigate();
@@ -44,9 +45,9 @@ export default function JoinSession() {
         url = new URL(rawLink.trim(), window.location.origin);
       }
 
-      const splitId = url.searchParams.get("splitId");
-      const sessionId = url.searchParams.get("sessionId");
-      const groupId = url.searchParams.get("groupId");
+      const splitId = queryParam(url.searchParams, "splitId");
+      const sessionId = queryParam(url.searchParams, "sessionId");
+      const groupId = queryParam(url.searchParams, "groupId");
       const inviteToken = url.searchParams.get("invite");
       const type = String(url.searchParams.get("type") || "session").toLowerCase();
 

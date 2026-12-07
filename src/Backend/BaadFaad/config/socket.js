@@ -42,11 +42,15 @@ export const initSocket = (httpServer) => {
   io = new Server(httpServer, {
     maxHttpBufferSize: 512 * 1024,
     cors: {
-      origin: (origin, callback) => {
-        if (!origin) return callback(null, true);
-        if (allowedOrigins.includes(origin)) return callback(null, true);
-        return callback(null, false);
-      },
+      // Mirror the HTTP CORS policy: strict allow-list in production, reflect
+      // the requesting origin in development so Vite on any port can poll.
+      origin: process.env.NODE_ENV === 'production'
+        ? (origin, callback) => {
+          if (!origin) return callback(null, true);
+          if (allowedOrigins.includes(origin)) return callback(null, true);
+          return callback(null, false);
+        }
+        : true,
       methods: ["GET", "POST"],
       credentials: true,
     },
@@ -136,21 +140,18 @@ export const broadcastSplitEvent = async (splitId, eventName, payload = {}) => {
   if (!io || !splitId) return;
   try {
     const data = { splitId, ...payload };
-    io.emit('split-updated', data);
-    io.emit(eventName, data);
-
+    // Only members of the split's session/group rooms may receive its events.
+    // Emitting to the union of rooms delivers each event once per socket even
+    // when a client sits in both the session room and the group room.
     const { getPrisma } = await import('./prisma.js');
     const prisma = getPrisma();
-    const sessions = await prisma.session.findMany({ where: { splitId }, select: { id: true } });
-    for (const s of sessions) {
-      io.to(s.id).emit(eventName, data);
-      io.to(s.id).emit('split-updated', data);
-    }
-    const groups = await prisma.group.findMany({ where: { splitId }, select: { id: true } });
-    for (const g of groups) {
-      io.to(g.id).emit(eventName, data);
-      io.to(g.id).emit('split-updated', data);
-    }
+    const [sessions, groups] = await Promise.all([
+      prisma.session.findMany({ where: { splitId }, select: { id: true } }),
+      prisma.group.findMany({ where: { splitId }, select: { id: true } }),
+    ]);
+    const rooms = [...sessions, ...groups].map((r) => String(r.id));
+    if (rooms.length === 0) return;
+    io.to(rooms).emit(eventName, data);
   } catch (err) {
     console.warn('broadcastSplitEvent non-fatal error:', err?.message || err);
   }

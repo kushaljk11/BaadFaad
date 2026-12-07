@@ -247,7 +247,7 @@ export default function Landing() {
                 </div>
 
                 <div className="rounded-2xl bg-zinc-50 p-4 text-center">
-                  <p className="text-[10px] font-semibold tracking-widest text-slate-400">
+                  <p className="text-[10px] font-semibold tracking-widest text-slate-500">
                     TOTAL BILL
                   </p>
                   <p className="text-4xl font-semibold text-slate-900">
@@ -379,7 +379,7 @@ export default function Landing() {
             <h2 className="text-4xl font-semibold text-white">
               3 Simple Steps to Harmony
             </h2>
-            <p className="mt-4 text-lg text-slate-400">
+            <p className="mt-4 text-lg text-slate-500">
               Because splitting should be as fast as eating.
             </p>
           </div>
@@ -401,7 +401,7 @@ export default function Landing() {
                   {s.num}
                 </div>
                 <h3 className="text-2xl font-semibold text-white">{s.title}</h3>
-                <p className="mx-auto mt-4 max-w-sm text-sm leading-relaxed text-slate-400">
+                <p className="mx-auto mt-4 max-w-sm text-sm leading-relaxed text-slate-500">
                   {s.desc}
                 </p>
               </article>
@@ -447,7 +447,7 @@ export default function Landing() {
                   </span>
                   <div>
                     <p className="text-sm font-semibold text-slate-800">{t.name}</p>
-                    <p className="text-xs text-slate-400">{t.role}</p>
+                    <p className="text-xs text-slate-500">{t.role}</p>
                   </div>
                 </div>
               </article>
@@ -493,7 +493,7 @@ export default function Landing() {
                     <p className="text-xs text-emerald-500">online</p>
                   </div>
                 </div>
-                <FaVideo className="text-slate-400" />
+                <FaVideo className="text-slate-500" />
               </div>
 
               <div className="mt-4 space-y-4 text-sm">
@@ -545,7 +545,7 @@ export default function Landing() {
           <h2 className="text-3xl font-semibold text-white sm:text-5xl">
             Install BaadFaad on Your Phone
           </h2>
-          <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-400">
+          <p className="mt-5 max-w-xl text-lg leading-relaxed text-slate-500">
             Works offline, loads instantly and lives on your home screen &mdash;
             no app store required. Just tap <strong className="text-white">Install</strong> when prompted.
           </p>

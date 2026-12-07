@@ -197,7 +197,8 @@ test('host can enter a manual receipt and continue to breakdown', async ({ page 
   await page.route('**/api/receipts', async (route) => {
     expect(route.request().postDataJSON()).toMatchObject({
       totalAmount: 500,
-      items: [{ name: '2x Momo', price: 500, quantity: 2, assigned: ['guest-1'] }],
+      // `price` is the unit price; the API derives the line total from quantity.
+      items: [{ name: '2x Momo', price: 250, quantity: 2 }],
     });
     await route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ receipt: { _id: 'receipt-1' } }) });
   });
@@ -207,7 +208,8 @@ test('host can enter a manual receipt and continue to breakdown', async ({ page 
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ split: { _id: 'split-scan', totalAmount: 500, breakdown: [] } }) });
       return;
     }
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ split: { _id: 'split-scan', totalAmount: 500, breakdown: [] } }) });
+    // Host is identified as the split's creator.
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ split: { _id: 'split-scan', createdBy: 'host-1', totalAmount: 500, breakdown: [] } }) });
   });
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto('/split/scan?splitId=split-scan&sessionId=session-scan&type=session');
@@ -232,6 +234,11 @@ test('host can upload a receipt and review mocked scan results', async ({ page }
     status: 200,
     contentType: 'application/json',
     body: JSON.stringify({ participants: [{ _id: 'host-1', name: 'Host' }] }),
+  }));
+  await page.route('**/api/splits/split-ocr', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ split: { _id: 'split-ocr', createdBy: 'host-1', totalAmount: 0, breakdown: [] } }),
   }));
   await page.route('**/api/bills/parse', async (route) => {
     expect(route.request().postDataJSON().image).toMatch(/^data:image\/png;base64,/);

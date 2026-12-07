@@ -120,7 +120,7 @@ export default function Group() {
                             {group.name}
                           </h3>
                           <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5">
-                            <FaUsers className="text-[11px] text-slate-400" />
+                            <FaUsers className="text-[11px] text-slate-500" />
                             <span>{memberCount} {memberCount === 1 ? "member" : "members"}</span>
                           </div>
                         </div>

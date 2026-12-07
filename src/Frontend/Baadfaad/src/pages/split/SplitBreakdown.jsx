@@ -21,14 +21,14 @@ import {
   FaBalanceScale,
   FaPercentage,
   FaEdit,
+  FaListUl,
   FaRegPaperPlane,
 } from "react-icons/fa";
 import SideBar from "../../components/layout/Dashboard/SideBar";
 import TopBar from "../../components/layout/Dashboard/TopBar";
 import api from "../../config/config";
 import toast, { Toaster } from "react-hot-toast";
-import useSessionSocket, { emitHostNavigate } from "../../hooks/useSessionSocket";
-import socket from "../../config/socket";
+import useSessionSocket, { emitHostNavigate, useSplitEvents } from "../../hooks/useSessionSocket";
 import { formatNPR } from "../../utills/formatNPR";
 import {
   StatusBadge,
@@ -36,10 +36,12 @@ import {
 } from "../../components/common/primitives";
 import LoadingButton from "../../components/common/LoadingButton";
 import ContributionManager from "../../components/split/ContributionManager";
+import { queryParam, buildPath } from "../../utills/helper";
 import {
   calculateEqualSplit,
   calculatePercentageSplit,
   calculateCustomSplit,
+  calculateItemSplit,
 } from "../../utills/calculationEngine";
 
 const AVATAR_PALETTE = [
@@ -61,22 +63,29 @@ export default function SplitBreakdown() {
   const [session, setSession] = useState(null);
   const [groupMembers, setGroupMembers] = useState([]);
   const [notifying, setNotifying] = useState(false);
-  const [inlinePayments, setInlinePayments] = useState({});
-  const [updatingIdx, setUpdatingIdx] = useState(null);
+  const [settlingId, setSettlingId] = useState(null);
 
   // Dynamic split method controls
   const [activeMethod, setActiveMethod] = useState("equal");
   const [percentageDrafts, setPercentageDrafts] = useState({});
   const [customDrafts, setCustomDrafts] = useState({});
+  // item index -> array of participant indexes sharing that item (default: everyone)
+  const [itemAssignments, setItemAssignments] = useState({});
   const [methodDirty, setMethodDirty] = useState(false);
   const [savingMethod, setSavingMethod] = useState(false);
 
   const ensureMembersRequestedRef = useRef(new Set());
+  // Read inside fetchSplit without making it a dependency (otherwise the first
+  // keystroke in a draft would refetch everything and resubscribe sockets).
+  const methodDirtyRef = useRef(false);
+  useEffect(() => {
+    methodDirtyRef.current = methodDirty;
+  }, [methodDirty]);
 
-  const splitId = searchParams.get("splitId");
-  const sessionId = searchParams.get("sessionId");
+  const splitId = queryParam(searchParams, "splitId");
+  const sessionId = queryParam(searchParams, "sessionId");
   const type = searchParams.get("type");
-  const groupId = searchParams.get("groupId");
+  const groupId = queryParam(searchParams, "groupId");
   const roomId = type === "group" ? groupId : sessionId;
 
   const storedUser = JSON.parse(localStorage.getItem("user") || "{}");
@@ -90,8 +99,17 @@ export default function SplitBreakdown() {
         });
         const latestSplit = splitRes.data.split;
         setSplit(latestSplit);
-        if (latestSplit.splitType && !methodDirty) {
-          setActiveMethod(latestSplit.splitType);
+        if (latestSplit.splitType && !methodDirtyRef.current) {
+          // Method picked at creation time (applied once the bill total exists).
+          let preferred = null;
+          try { preferred = localStorage.getItem(`splitMethod:${splitId}`); } catch { /* ignore */ }
+          if (preferred && latestSplit.splitType === "equal" && Number(latestSplit.totalAmount) > 0) {
+            setActiveMethod(preferred);
+            setMethodDirty(true);
+            try { localStorage.removeItem(`splitMethod:${splitId}`); } catch { /* ignore */ }
+          } else {
+            setActiveMethod(latestSplit.splitType === "item_based" ? "equal" : latestSplit.splitType);
+          }
         }
         return latestSplit;
       }
@@ -99,7 +117,7 @@ export default function SplitBreakdown() {
       toast.error("Failed to load split data");
     }
     return null;
-  }, [splitId, methodDirty]);
+  }, [splitId]);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -143,14 +161,8 @@ export default function SplitBreakdown() {
     fetchData();
   }, [splitId, sessionId, type, groupId, fetchSplit]);
 
-  const sessionParticipants =
-    session?.session?.participants || session?.participants || [];
-  const firstParticipant = sessionParticipants[0];
-  const hostUserId =
-    typeof firstParticipant === "object"
-      ? firstParticipant.user?._id || firstParticipant.user || firstParticipant._id
-      : firstParticipant;
-  const isHost = currentUserId && String(hostUserId) === String(currentUserId);
+  // The host is the split's creator.
+  const isHost = Boolean(currentUserId && split?.createdBy) && String(split.createdBy) === String(currentUserId);
 
   const onHostNavigate = useCallback(
     (data) => {
@@ -174,32 +186,7 @@ export default function SplitBreakdown() {
     fetchSplit
   );
 
-  useEffect(() => {
-    if (!roomId) return;
-    const handler = (data) => {
-      if (data?.splitId && String(data.splitId) === String(splitId)) {
-        fetchSplit();
-      }
-    };
-
-    try {
-      socket.on("split-updated", handler);
-      socket.on("split:updated", handler);
-      socket.on("contribution:updated", handler);
-      socket.on("settlement:updated", handler);
-      socket.on("session:completed", handler);
-    } catch (e) { }
-
-    return () => {
-      try {
-        socket.off("split-updated", handler);
-        socket.off("split:updated", handler);
-        socket.off("contribution:updated", handler);
-        socket.off("settlement:updated", handler);
-        socket.off("session:completed", handler);
-      } catch (e) { }
-    };
-  }, [roomId, splitId, fetchSplit]);
+  useSplitEvents(roomId || sessionId, splitId, fetchSplit);
 
   const totalAmount = Number(split?.totalAmount || 0);
   const breakdown = useMemo(() => split?.breakdown || [], [split?.breakdown]);
@@ -234,12 +221,10 @@ export default function SplitBreakdown() {
   }, [type, groupMembers, breakdown, totalAmount]);
 
   const participantCount = mergedParticipants.length;
-  const hasInitializedDraftsRef = useRef(false);
-
-  // Initialize drafts when participants change
+  // (Re)initialize drafts from the saved split whenever the member list
+  // changes, unless the host is in the middle of editing.
   useEffect(() => {
-    if (participantCount > 0 && !hasInitializedDraftsRef.current) {
-      hasInitializedDraftsRef.current = true;
+    if (participantCount > 0 && !methodDirtyRef.current) {
       const evenPct = Math.round((100 / participantCount) * 100) / 100;
       const initialPcts = {};
       const initialCustoms = {};
@@ -251,6 +236,29 @@ export default function SplitBreakdown() {
       setCustomDrafts(initialCustoms);
     }
   }, [participantCount, mergedParticipants]);
+
+  // Receipt line items (for the "By item" method).
+  const billItems = useMemo(() => (split?.receipt?.items || []).map((item, index) => {
+    const quantity = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+    return {
+      index,
+      name: item.name || "Item",
+      quantity,
+      lineTotal: Math.round(Number(item.price || 0) * quantity * 100) / 100,
+      isCharge: /^vat & service charge$/i.test(String(item.name || "")),
+    };
+  }), [split?.receipt?.items]);
+
+  const toggleItemAssignee = (itemIndex, participantIndex) => {
+    setItemAssignments((prev) => {
+      const current = prev[itemIndex] ?? mergedParticipants.map((_, i) => i);
+      const next = current.includes(participantIndex)
+        ? current.filter((i) => i !== participantIndex)
+        : [...current, participantIndex].sort((a, b) => a - b);
+      return { ...prev, [itemIndex]: next };
+    });
+    setMethodDirty(true);
+  };
 
   // Derived calculation based on chosen method
   const calculationResult = useMemo(() => {
@@ -293,42 +301,79 @@ export default function SplitBreakdown() {
       };
     }
 
+    if (activeMethod === "item_based") {
+      const everyone = mergedParticipants.map((_, i) => String(i));
+      const items = billItems.filter((item) => !item.isCharge).map((item) => ({
+        ...item,
+        price: item.lineTotal,
+        assigned: (itemAssignments[item.index] ?? everyone).map(String),
+      }));
+      // VAT/service charge lines and paisa rounding are spread in proportion
+      // to what each person ordered.
+      const itemsTotal = items.reduce((sum, item) => sum + item.price, 0);
+      const charges = Math.round((totalAmount - itemsTotal) * 100) / 100;
+      const res = calculateItemSplit(items, everyone, { serviceCharge: Math.max(0, charges), discount: Math.max(0, -charges) });
+      const rows = res.rows.map((row) => ({ ...row, amount: Number(row.share) }));
+      const unassigned = res.unassignedItems.length;
+      return {
+        type: "item_based",
+        rows,
+        isValid: items.length > 0 && unassigned === 0,
+        error: items.length === 0
+          ? "This bill has no itemised receipt. Use Equal, Percentage or Custom instead."
+          : unassigned
+            ? `${unassigned} item${unassigned > 1 ? "s are" : " is"} not assigned to anyone`
+            : null,
+      };
+    }
+
     return null;
-  }, [activeMethod, totalAmount, mergedParticipants, participantCount, percentageDrafts, customDrafts]);
+  }, [activeMethod, totalAmount, mergedParticipants, participantCount, percentageDrafts, customDrafts, billItems, itemAssignments]);
 
   // Financial statistics
-  const totalCollected = useMemo(() => {
-    return mergedParticipants.reduce((sum, b) => sum + Number(b.amountPaid || 0), 0);
-  }, [mergedParticipants]);
+  // Settlement-ledger totals: what debtors owe back, and how much has been repaid.
+  const totalCollected = useMemo(
+    () => (split?.settlement || []).reduce((sum, t) => sum + Number(t.paidAmount || 0), 0),
+    [split?.settlement]
+  );
+  const remainingBalance = useMemo(
+    () => (split?.settlement || []).reduce((sum, t) => sum + Number(t.remainingAmount || 0), 0),
+    [split?.settlement]
+  );
 
-  const remainingBalance = Math.max(0, totalAmount - totalCollected);
+  // Record that a debtor has paid back everything they still owe, across each
+  // creditor they owe (directed transfers from the settlement ledger).
+  const canConfirmRepayment = (row) => {
+    if (isHost) return true;
+    const myRow = breakdown.find((b) => String(b.user?._id || "") === String(currentUserId));
+    return Boolean(myRow) && (split?.settlement || []).some(
+      (t) => String(t.fromParticipantId) === String(row._id) && String(t.toParticipantId) === String(myRow._id) && Number(t.remainingAmount) > 0
+    );
+  };
 
-  // Initialize inline payments
-  useEffect(() => {
-    const init = {};
-    mergedParticipants.forEach((m, idx) => {
-      init[idx] = { amount: Number(m.amountPaid || 0) };
-    });
-    setInlinePayments(init);
-  }, [mergedParticipants]);
-
-  const handlePaymentUpdate = async (index, field, value) => {
-    if (!splitId) return;
-    setUpdatingIdx(index);
+  const handleMarkRepaid = async (row) => {
+    const owed = (split?.settlement || []).filter(
+      (t) => String(t.fromParticipantId) === String(row._id) && Number(t.remainingAmount) > 0
+    );
+    if (!owed.length) return;
+    setSettlingId(row._id);
     try {
-      const serverIndex = index;
-      const body = {};
-      if (field === "amountPaid") {
-        body.amountPaid = Number(value) || 0;
-      } else if (field === "paymentStatus") {
-        body.paymentStatus = value;
+      for (const t of owed) {
+        await api.post(`/splits/${splitId}/settlement-payments`, {
+          fromParticipantId: t.fromParticipantId,
+          toParticipantId: t.toParticipantId,
+          amount: Number(t.remainingAmount),
+          method: "CASH",
+          note: "Marked as received from the split breakdown",
+        });
       }
-      await api.put(`/splits/${splitId}/participant/${serverIndex}`, body);
+      toast.success(`${row.name || "Payment"} marked as paid back`);
       await fetchSplit();
     } catch (err) {
-      toast.error(err.response?.data?.message || "Failed to update payment");
+      toast.error(err.response?.data?.message || "Could not record the repayment");
+      await fetchSplit();
     } finally {
-      setUpdatingIdx(null);
+      setSettlingId(null);
     }
   };
 
@@ -339,16 +384,21 @@ export default function SplitBreakdown() {
     }
     setSavingMethod(true);
     try {
-      const newBreakdown = mergedParticipants.map((p, idx) => {
-        const computedShare = calculationResult.rows[idx]?.amount ?? p.amount;
-        return {
-          ...p,
-          amount: computedShare,
-        };
-      });
+      const idOf = (v) => (v && typeof v === "object" ? v._id || v.id : v) || undefined;
+      // Send only what the API needs to identify each person and their share.
+      const newBreakdown = mergedParticipants.map((p, idx) => ({
+        user: idOf(p.user),
+        participant: idOf(p.participant),
+        name: p.name,
+        amount: calculationResult.rows[idx]?.amount ?? p.amount,
+        ...(activeMethod === "percentage"
+          ? { percentage: Number(calculationResult.rows[idx]?.percentage ?? percentageDrafts[idx] ?? 0) }
+          : {}),
+      }));
 
       await api.put(`/splits/${splitId}`, {
-        splitType: activeMethod,
+        // Item assignments are persisted as the exact amounts they produce.
+        splitType: activeMethod === "item_based" ? "custom" : activeMethod,
         totalAmount,
         breakdown: newBreakdown,
       });
@@ -415,8 +465,7 @@ export default function SplitBreakdown() {
   };
 
   const handleContinue = () => {
-    const targetPath = `/split/calculated?splitId=${splitId}&sessionId=${sessionId}&type=${type}${groupId ? `&groupId=${groupId}` : ""
-      }`;
+    const targetPath = buildPath("/split/calculated", { splitId, sessionId, type, groupId });
     if (roomId) emitHostNavigate(roomId, targetPath);
     navigate(targetPath);
   };
@@ -485,22 +534,22 @@ export default function SplitBreakdown() {
 
             <div className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-2xs">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Collected
+                Paid back
               </span>
               <p className="mt-1.5 text-xl font-semibold text-emerald-600 tracking-tight">
                 {formatNPR(totalCollected)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">Payments recorded</p>
+              <p className="mt-1 text-[11px] text-slate-500">Repayments received</p>
             </div>
 
             <div className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-2xs">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Remaining
+                Still owed
               </span>
-              <p className="mt-1.5 text-xl font-semibold text-red-500 tracking-tight">
+              <p className={`mt-1.5 text-xl font-semibold tracking-tight ${remainingBalance > 0 ? "text-rose-700" : "text-emerald-700"}`}>
                 {formatNPR(remainingBalance)}
               </p>
-              <p className="mt-1 text-[11px] text-slate-500">Outstanding balance</p>
+              <p className="mt-1 text-[11px] text-slate-500">{remainingBalance > 0 ? "To settle between friends" : "Everyone is square"}</p>
             </div>
 
             <div className="rounded-3xl border border-zinc-200 bg-white p-4 shadow-2xs">
@@ -533,7 +582,7 @@ export default function SplitBreakdown() {
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <button
                   type="button"
                   onClick={() => {
@@ -578,7 +627,61 @@ export default function SplitBreakdown() {
                   <FaEdit />
                   <span>Custom</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveMethod("item_based");
+                    setMethodDirty(true);
+                  }}
+                  className={`flex items-center justify-center gap-2 rounded-2xl py-2.5 px-3 text-xs font-semibold transition cursor-pointer ${activeMethod === "item_based"
+                      ? "bg-emerald-500 text-slate-950 shadow-2xs"
+                      : "border border-zinc-200 text-slate-600 hover:bg-zinc-50"
+                    }`}
+                >
+                  <FaListUl />
+                  <span>By item</span>
+                </button>
               </div>
+
+              {activeMethod === "item_based" && billItems.some((item) => !item.isCharge) && (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-slate-500">
+                    Tap names to choose who shared each item. VAT and service charge are split in proportion to what each person ordered.
+                  </p>
+                  {billItems.filter((item) => !item.isCharge).map((item) => {
+                    const assigned = itemAssignments[item.index] ?? mergedParticipants.map((_, i) => i);
+                    return (
+                      <div key={item.index} className="rounded-2xl border border-zinc-200 bg-zinc-50/60 p-3">
+                        <div className="flex items-center justify-between gap-3 text-xs">
+                          <span className="font-semibold text-slate-800 truncate">{item.name}</span>
+                          <span className="shrink-0 font-semibold text-slate-900">{formatNPR(item.lineTotal)}</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1.5" role="group" aria-label={`Who shared ${item.name}`}>
+                          {mergedParticipants.map((person, pIdx) => {
+                            const on = assigned.includes(pIdx);
+                            const label = String(person.name || "Participant").split(" ")[0];
+                            return (
+                              <button
+                                key={pIdx}
+                                type="button"
+                                aria-pressed={on}
+                                onClick={() => toggleItemAssignee(item.index, pIdx)}
+                                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${on
+                                  ? "bg-emerald-500 text-slate-950"
+                                  : "border border-zinc-300 bg-white text-slate-500 hover:border-emerald-400"
+                                  }`}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {/* Calculation Live Feedback */}
               {calculationResult && !calculationResult.isValid && (
@@ -616,12 +719,9 @@ export default function SplitBreakdown() {
                 const netBalance = b.netBalance !== undefined
                   ? Number(b.netBalance)
                   : actualPaid - assignedShare;
-                const paymentStatus =
-                  netBalance === 0
-                    ? "paid"
-                    : netBalance > 0
-                      ? "paid"
-                      : "unpaid";
+                const stillOwes = netBalance < 0
+                  ? Number(b.reimbursementRemaining ?? Math.abs(netBalance))
+                  : 0;
                 const avatarColor = AVATAR_PALETTE[i % AVATAR_PALETTE.length];
 
                 return (
@@ -643,10 +743,14 @@ export default function SplitBreakdown() {
                             <span className="font-semibold text-slate-700">
                               Share: {formatNPR(assignedShare)}
                             </span>
-                            <span className="text-slate-300">•</span>
-                            <span className="text-slate-600">
-                              Paid: {formatNPR(actualPaid)}
-                            </span>
+                            {actualPaid > 0 && (
+                              <>
+                                <span className="text-slate-300" aria-hidden="true">•</span>
+                                <span className="text-slate-600">
+                                  Paid bill: {formatNPR(actualPaid)}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -694,63 +798,54 @@ export default function SplitBreakdown() {
                       )}
 
                       {/* Right: Payment Status & Action */}
-                      <div className="flex items-center justify-between sm:justify-end gap-5 border-t border-zinc-100 sm:border-0 pt-3 sm:pt-0">
-                        {/* Inline Paid Editor for Host */}
-                        <div className="text-left sm:text-right">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            Paid So Far
-                          </p>
-                          {isHost ? (
-                            <input
-                              type="number"
-                              min="0"
-                              disabled={updatingIdx === i}
-                              value={inlinePayments[i]?.amount ?? ""}
-                              onChange={(e) =>
-                                setInlinePayments({
-                                  ...inlinePayments,
-                                  [i]: { amount: e.target.value },
-                                })
-                              }
-                              onBlur={(e) =>
-                                handlePaymentUpdate(i, "amountPaid", e.target.value)
-                              }
-                              className={`w-24 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-semibold text-slate-800 text-right focus:border-emerald-500 focus:outline-none ${updatingIdx === i ? "opacity-50 cursor-not-allowed" : ""
-                                }`}
-                            />
-                          ) : (
-                            <p className="text-xs font-semibold text-slate-800">
-                              {formatNPR(actualPaid)}
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-x-5 gap-y-2 border-t border-zinc-100 sm:border-0 pt-3 sm:pt-0">
+                        {/* Repayment progress (settlement ledger) */}
+                        {netBalance < 0 && Number(b.reimbursementPaid || 0) > 0 && (
+                          <div className="text-left sm:text-right">
+                            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                              Paid back
                             </p>
-                          )}
-                        </div>
+                            <p className="text-xs font-semibold text-slate-800">
+                              {formatNPR(Number(b.reimbursementPaid || 0))}
+                            </p>
+                          </div>
+                        )}
 
                         {/* Net Position */}
                         <div className="text-right min-w-20">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                            Net Balance
+                          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            {netBalance > 0 ? "Gets back" : netBalance < 0 ? "Still owes" : "Balance"}
                           </p>
                           <p
-                            className={`text-xs font-semibold ${
+                            className={`text-sm font-semibold ${
                               netBalance > 0
-                                ? "text-emerald-600"
-                                : netBalance < 0
-                                ? "text-rose-600"
-                                : "text-slate-500"
+                                ? "text-emerald-700"
+                                : stillOwes > 0
+                                ? "text-rose-700"
+                                : "text-slate-600"
                             }`}
                           >
                             {netBalance > 0
-                              ? `+${formatNPR(netBalance)}`
-                              : netBalance < 0
-                              ? `-${formatNPR(Math.abs(netBalance))}`
+                              ? formatNPR(netBalance)
+                              : stillOwes > 0
+                              ? formatNPR(stillOwes)
                               : "Settled"}
-                          </p>
-                          <p className="text-[10px] text-slate-400">
-                            {netBalance > 0 ? "Receives" : netBalance < 0 ? "Owes" : "All clear"}
                           </p>
                         </div>
 
-                        <StatusBadge status={netBalance === 0 ? "paid" : netBalance > 0 ? "paid" : "unpaid"} />
+                        {stillOwes > 0 && b._id && !b._missingFromBreakdown && canConfirmRepayment(b) ? (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkRepaid(b)}
+                            disabled={settlingId === b._id || methodDirty}
+                            title={methodDirty ? "Apply the split method first" : undefined}
+                            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-700 disabled:opacity-50 cursor-pointer"
+                          >
+                            {settlingId === b._id ? "Saving..." : `Mark ${formatNPR(stillOwes)} received`}
+                          </button>
+                        ) : (
+                          <StatusBadge status={b.paymentStatus || (netBalance >= 0 ? "settled" : "unpaid")} />
+                        )}
                       </div>
                     </div>
                   </article>
@@ -766,7 +861,7 @@ export default function SplitBreakdown() {
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Outstanding Dues
+              Still owed
             </p>
             <p className="text-lg font-semibold text-slate-900">
               {formatNPR(remainingBalance)}
@@ -779,7 +874,7 @@ export default function SplitBreakdown() {
               onClick={handleContinue}
               icon={<FaArrowRight />}
             >
-              Continue to Item Split
+              View settle-up plan
             </LoadingButton>
           </div>
         </div>

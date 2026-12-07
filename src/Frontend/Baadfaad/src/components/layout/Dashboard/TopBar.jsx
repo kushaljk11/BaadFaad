@@ -86,9 +86,9 @@ export default function TopBar({
           {/* If title is present in a subflow, display title; otherwise brand logo */}
           {title ? (
             <div className="min-w-0">
-              <span className="text-base font-semibold tracking-tight text-slate-900 truncate block">
+              <h2 className="text-base font-semibold tracking-tight text-slate-900 truncate">
                 {title}
-              </span>
+              </h2>
             </div>
           ) : (
             <Link to="/dashboard" className="flex items-center gap-2 transition-opacity hover:opacity-90">
@@ -146,7 +146,7 @@ export default function TopBar({
                       onClick={() => setDropdownOpen(false)}
                       className="flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 hover:bg-zinc-100 transition-colors"
                     >
-                      <FaUser className="text-slate-400 text-xs" />
+                      <FaUser className="text-slate-500 text-xs" />
                       Dashboard
                     </Link>
                   </div>

@@ -32,6 +32,7 @@ import {
   BalanceCardSkeleton,
 } from "../../components/common/primitives";
 import { useAuth } from "../../context/authState";
+import { buildPath } from "../../utills/helper";
 
 export default function Home() {
   const navigate = useNavigate();
@@ -46,8 +47,7 @@ export default function Home() {
       try {
         const userData = JSON.parse(localStorage.getItem("user") || "{}");
         const userId = userData._id || userData.id;
-        const url = userId ? `/splits?userId=${userId}` : "/splits";
-        const res = await api.get(url);
+        const res = await api.get("/splits", { params: { limit: 100 } });
         const splits = res.data.splits || [];
 
         // Compute balances: You Owe vs You Are Owed using authoritative netBalance
@@ -70,15 +70,14 @@ export default function Home() {
           });
 
           if (myEntry) {
-            const share = Number(myEntry.amount || 0);
-            const paid = Number(myEntry.amountPaid || myEntry.paidAmount || 0);
-            const net = myEntry.netBalance !== undefined ? Number(myEntry.netBalance) : (paid - share);
-
-            if (net < 0) {
-              totalOwed += Math.abs(net);
-            } else if (net > 0) {
-              totalDueToMe += net;
-            }
+            // Use the settlement ledger: what is still outstanding after repayments.
+            const myRowId = String(myEntry._id || "");
+            (s.settlement || []).forEach((t) => {
+              const remaining = Number(t.remainingAmount || 0);
+              if (remaining <= 0) return;
+              if (String(t.fromParticipantId) === myRowId) totalOwed += remaining;
+              else if (String(t.toParticipantId) === myRowId) totalDueToMe += remaining;
+            });
           }
         });
 
@@ -268,26 +267,23 @@ export default function Home() {
                     })
                     : "Recent";
 
-                  const allPaid =
-                    split.breakdown?.length > 0 &&
-                    split.breakdown.every(
-                      (b) =>
-                        b.paymentStatus === "paid" ||
-                        Number(b.amountPaid || 0) >= Number(b.amount || 0)
-                    );
-                  const status = allPaid ? "Paid" : "Unpaid";
+                  const status = total <= 0
+                    ? "Draft"
+                    : split.isFullySettled
+                      ? "Settled"
+                      : "Pending";
 
                   return (
                     <article
                       key={split._id || split.id}
                       className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-3 sm:p-3.5 shadow-2xs hover:border-emerald-300 hover:shadow-xs transition-all cursor-pointer touch-manipulation active:scale-[0.99]"
                       onClick={() => {
-                        const sId = split.sessionId || split.session?._id;
-                        if (sId) {
-                          navigate(`/split/breakdown?splitId=${split._id}&sessionId=${sId}`);
-                        } else {
-                          navigate(`/split/breakdown?splitId=${split._id}`);
-                        }
+                        navigate(buildPath("/split/breakdown", {
+                          splitId: split._id,
+                          sessionId: split.sessionId,
+                          groupId: split.groupId,
+                          type: split.groupId ? "group" : split.sessionId ? "session" : null,
+                        }));
                       }}
                     >
                       <div className="flex items-start justify-between gap-2.5">

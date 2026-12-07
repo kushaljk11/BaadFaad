@@ -31,12 +31,12 @@ import {
 import esewaLogo from "@root-assets/esewa.png";
 import khaltiLogo from "@root-assets/khalti.png";
 import api from "../../config/config";
-import socket from "../../config/socket";
 import toast from "react-hot-toast";
-import useSessionSocket from "../../hooks/useSessionSocket";
+import useSessionSocket, { useSplitEvents } from "../../hooks/useSessionSocket";
 import { useAuth } from "../../context/authState";
 import { formatNPR } from "../../utills/formatNPR";
 import { StatusBadge } from "../../components/common/primitives";
+import { queryParam } from "../../utills/helper";
 
 export default function SplitCalculated() {
   const navigate = useNavigate();
@@ -52,16 +52,15 @@ export default function SplitCalculated() {
   const [finishing, setFinishing] = useState(false);
 
   const [split, setSplit] = useState(null);
-  const [isHost, setIsHost] = useState(false);
 
   // Table Timer state
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
 
-  const splitId = searchParams.get("splitId");
-  const sessionId = searchParams.get("sessionId");
+  const splitId = queryParam(searchParams, "splitId");
+  const sessionId = queryParam(searchParams, "sessionId");
   const type = searchParams.get("type");
-  const groupId = searchParams.get("groupId");
+  const groupId = queryParam(searchParams, "groupId");
 
   const fetchSplit = useCallback(async () => {
     try {
@@ -75,31 +74,11 @@ export default function SplitCalculated() {
   }, [splitId]);
 
   useEffect(() => {
-    const fetchData = async () => {
-      await fetchSplit();
-      try {
-        if (sessionId) {
-          const sessionRes = await api.get(`/session/${sessionId}`);
-          // Detect if current user is host (first participant)
-          const normalizeId = (v) => {
-            if (!v) return "";
-            if (typeof v === "string") return v;
-            if (typeof v === "object") return String(v._id || v.id || v);
-            return String(v);
-          };
-          const currentUserId = normalizeId(user?._id || user?.id);
-          const firstP = sessionRes.data?.participants?.[0];
-          if (firstP && currentUserId) {
-            const hostId = normalizeId(firstP.user || firstP.participant || firstP._id);
-            setIsHost(hostId === currentUserId);
-          }
-        }
-      } catch {
-        toast.error("Failed to load session data");
-      }
-    };
-    fetchData();
-  }, [splitId, sessionId, fetchSplit, user?._id, user?.id]);
+    fetchSplit();
+  }, [fetchSplit]);
+
+  // The host is the split's creator.
+  const isHost = Boolean(split?.createdBy) && String(split.createdBy) === String(user?._id || user?.id || "");
 
   // Socket: listen for real-time navigation events (in case host pushes further)
   const onHostNavigate = useCallback(
@@ -108,28 +87,9 @@ export default function SplitCalculated() {
     },
     [navigate]
   );
-  useSessionSocket(sessionId, null, onHostNavigate, null);
-
-  // Listen for real-time split, contribution, settlement updates
-  const roomId = sessionId || split?.sessionId || split?.groupId;
-  useEffect(() => {
-    if (!roomId) return;
-    const handler = (data) => {
-      if (!data?.splitId || String(data.splitId) === String(splitId)) {
-        fetchSplit();
-      }
-    };
-    socket.on("split:updated", handler);
-    socket.on("contribution:updated", handler);
-    socket.on("settlement:updated", handler);
-    socket.on("session:completed", handler);
-    return () => {
-      socket.off("split:updated", handler);
-      socket.off("contribution:updated", handler);
-      socket.off("settlement:updated", handler);
-      socket.off("session:completed", handler);
-    };
-  }, [roomId, splitId, fetchSplit]);
+  const roomId = sessionId || split?.sessionId || groupId || split?.groupId || null;
+  useSessionSocket(roomId, null, onHostNavigate, null, fetchSplit);
+  useSplitEvents(roomId, splitId, fetchSplit);
 
   // ── Table Timer: track elapsed time from lobby start ──
   useEffect(() => {
@@ -185,21 +145,23 @@ export default function SplitCalculated() {
   });
 
   const myShare = myEntry ? (cleanRoundMode ? Math.round(myEntry.amount / 10) * 10 : myEntry.amount) : 0;
-  const myPaid = myEntry ? (myEntry.amountPaid || myEntry.paidAmount || 0) : 0;
+  // merchantContribution = what this person paid the restaurant;
+  // reimbursementRemaining = what they still owe others after repayments.
+  const contributionOf = (b) => Number(b?.merchantContribution ?? b?.paidAmount ?? 0);
+  const myPaid = myEntry ? contributionOf(myEntry) : 0;
   const myNet = myEntry ? (myEntry.netBalance !== undefined ? myEntry.netBalance : (myPaid - myShare)) : 0;
-  const myDue = myNet < 0 ? Math.abs(myNet) : 0;
+  const myDue = myNet < 0
+    ? Number(myEntry?.reimbursementRemaining ?? Math.abs(myNet))
+    : 0;
   const myReceivable = myNet > 0 ? myNet : 0;
-  const isSettled = myNet === 0;
 
   // Find the "big spender" / highest contributor
   const bigSpender = breakdown.length
     ? breakdown.reduce((max, b) => {
-        const paidB = b.amountPaid || b.paidAmount || 0;
-        const paidMax = max.amountPaid || max.paidAmount || 0;
-        return paidB > paidMax ? b : max;
+        return contributionOf(b) > contributionOf(max) ? b : max;
       }, breakdown[0])
     : null;
-  const bigSpenderPaid = bigSpender ? (bigSpender.amountPaid || bigSpender.paidAmount || 0) : 0;
+  const bigSpenderPaid = bigSpender ? contributionOf(bigSpender) : 0;
   const bigSpenderName = bigSpenderPaid > 0
     ? bigSpender.name || bigSpender.user?.name || bigSpender.participant?.name || "Someone"
     : null;
@@ -207,10 +169,10 @@ export default function SplitCalculated() {
   // Build participant list with real backend data
   const participants = breakdown.map((b) => {
     const name = b.name || b.user?.name || b.participant?.name || "Participant";
-    const amountPaid = b.amountPaid || b.paidAmount || 0;
+    const amountPaid = contributionOf(b);
     const share = cleanRoundMode ? Math.round(b.amount / 10) * 10 : b.amount;
     const netBalance = b.netBalance !== undefined ? b.netBalance : (amountPaid - share);
-    const balanceDue = netBalance < 0 ? Math.abs(netBalance) : 0;
+    const balanceDue = netBalance < 0 ? Number(b.reimbursementRemaining ?? Math.abs(netBalance)) : 0;
     const paymentStatus = b.paymentStatus || (netBalance >= 0 ? "paid" : "unpaid");
     const initials = name.split(" ").map((w) => w[0]).join("").toUpperCase().slice(0, 2);
     return {
@@ -225,7 +187,7 @@ export default function SplitCalculated() {
   });
 
   // Count settled vs pending
-  const settledCount = participants.filter((p) => p.paymentStatus === "paid" || p.balanceDue === 0).length;
+  const settledCount = participants.filter((p) => p.balanceDue <= 0).length;
   const pendingCount = participants.length - settledCount;
 
   const handleToggleTag = (tag) => {
@@ -246,7 +208,7 @@ export default function SplitCalculated() {
   };
 
   const handleFinish = async () => {
-    if (!split?._id) {
+    if (!split?._id || !isHost) {
       navigate("/dashboard");
       return;
     }
@@ -261,15 +223,18 @@ export default function SplitCalculated() {
       } else {
         navigate("/dashboard");
       }
-    } catch {
-      toast.error("Failed to finalize split");
-      navigate("/dashboard");
+    } catch (err) {
+      toast.error(err?.response?.data?.message || "Failed to finalize split. Please try again.");
     } finally {
       setFinishing(false);
     }
   };
 
   const handleProceedToPay = () => {
+    if (myNet < 0 && myDue <= 0) {
+      toast.success("You've paid back everything you owe. Nothing left to pay!");
+      return;
+    }
     if (myNet >= 0) {
       toast.success(myNet === 0 ? "You are all settled up! Nothing to pay." : `You should receive ${formatNPR(myReceivable)}, no payment required.`);
       return;
@@ -342,7 +307,7 @@ export default function SplitCalculated() {
                   <p className="text-3xl font-semibold tabular-nums text-indigo-600 md:text-4xl">
                     {formatTimer(elapsedSeconds)}
                   </p>
-                  <p className="text-xs font-medium text-slate-400">Total time</p>
+                  <p className="text-xs font-medium text-slate-500">Total time</p>
                 </div>
               </div>
             </div>
@@ -364,7 +329,7 @@ export default function SplitCalculated() {
                   </div>
                   <p className="mt-1 text-xs text-slate-600 md:text-sm">
                     {bigSpenderName
-                      ? `${bigSpenderName} paid ${formatNPR(bigSpender?.amountPaid || 0)} of ${formatNPR(bigSpender?.amount || 0)}`
+                      ? `${bigSpenderName} covered ${formatNPR(bigSpenderPaid)} of the ${formatNPR(totalAmount)} bill`
                       : "No data yet"}
                   </p>
                   <span className="mt-2 inline-block rounded-full bg-amber-200 px-2 py-1 text-xs font-semibold uppercase tracking-wider text-amber-800 md:px-3">
@@ -408,7 +373,7 @@ export default function SplitCalculated() {
           {/* Tag This Outing */}
           <div className="mb-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm md:rounded-3xl md:p-6">
             <div className="mb-4 flex items-center gap-2">
-              <FaReceipt className="text-slate-400" />
+              <FaReceipt className="text-slate-500" />
               <h2 className="text-base font-semibold text-slate-900 md:text-lg">Tag This Outing</h2>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -430,7 +395,7 @@ export default function SplitCalculated() {
                 <button
                   type="button"
                   onClick={() => setShowAddTag(true)}
-                  className="rounded-full border border-dashed border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-slate-400 transition hover:border-emerald-400 hover:text-emerald-600"
+                  className="rounded-full border border-dashed border-zinc-300 bg-white px-4 py-2 text-sm font-semibold text-slate-500 transition hover:border-emerald-400 hover:text-emerald-600"
                 >
                   + Add New
                 </button>
@@ -477,12 +442,12 @@ export default function SplitCalculated() {
               <div className="rounded-xl bg-zinc-50 p-3.5 border border-zinc-100">
                 <p className="text-xs text-slate-500 font-medium">Your Share</p>
                 <p className="mt-1 text-base font-bold text-slate-900">{formatNPR(myShare)}</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">What you consumed/owe</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">What you consumed/owe</p>
               </div>
               <div className="rounded-xl bg-zinc-50 p-3.5 border border-zinc-100">
                 <p className="text-xs text-slate-500 font-medium">You Paid</p>
                 <p className="mt-1 text-base font-bold text-emerald-600">{formatNPR(myPaid)}</p>
-                <p className="text-[10px] text-slate-400 mt-0.5">Contributed to merchant</p>
+                <p className="text-[10px] text-slate-500 mt-0.5">Contributed to merchant</p>
               </div>
               <div
                 className={`rounded-xl p-3.5 border ${
@@ -501,7 +466,7 @@ export default function SplitCalculated() {
                     myNet > 0
                       ? "text-emerald-700"
                       : myNet < 0
-                      ? "text-rose-600"
+                      ? "text-rose-700"
                       : "text-slate-700"
                   }`}
                 >
@@ -511,7 +476,7 @@ export default function SplitCalculated() {
                     ? `-${formatNPR(myDue)}`
                     : "Settled (Rs. 0)"}
                 </p>
-                <p className="text-[10px] text-slate-400 mt-0.5">
+                <p className="text-[10px] text-slate-500 mt-0.5">
                   {myNet > 0 ? "From group members" : myNet < 0 ? "To group members" : "Fully balanced"}
                 </p>
               </div>
@@ -522,14 +487,14 @@ export default function SplitCalculated() {
           <div className="mb-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm md:rounded-3xl md:p-6">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <FaReceipt className="text-slate-400" />
+                <FaReceipt className="text-slate-500" />
                 <h2 className="text-base font-semibold text-slate-900 md:text-lg">Payment Methods</h2>
               </div>
               <div className="text-right">
-                <p className="text-xs text-slate-400">Your Payable Due</p>
+                <p className="text-xs text-slate-500">Your Payable Due</p>
                 <p
                   className={`text-sm font-bold ${
-                    myDue > 0 ? "text-rose-600" : "text-emerald-600"
+                    myDue > 0 ? "text-rose-700" : "text-emerald-600"
                   }`}
                 >
                   {myDue > 0 ? formatNPR(myDue) : "Rs. 0 (Clear)"}
@@ -591,7 +556,7 @@ export default function SplitCalculated() {
           <div className="mb-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm md:rounded-3xl md:p-6">
             <div className="mb-4 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <FaReceipt className="text-slate-400" />
+                <FaReceipt className="text-slate-500" />
                 <h2 className="text-base font-semibold text-slate-900 md:text-lg">
                   Settlements: Who Pays Whom
                 </h2>
@@ -632,7 +597,7 @@ export default function SplitCalculated() {
                         <span className="font-semibold text-sm text-slate-900">
                           {isUserPayer ? "You" : s.fromName}
                         </span>
-                        <span className="text-xs text-slate-400">pays</span>
+                        <span className="text-xs text-slate-500">pays</span>
                         <span className="font-semibold text-sm text-slate-900">
                           {isUserReceiver ? "You" : s.toName}
                         </span>
@@ -641,7 +606,7 @@ export default function SplitCalculated() {
                         <span
                           className={`text-sm font-bold ${
                             isUserPayer
-                              ? "text-rose-600"
+                              ? "text-rose-700"
                               : isUserReceiver
                               ? "text-emerald-700"
                               : "text-slate-900"
@@ -671,7 +636,7 @@ export default function SplitCalculated() {
           <div className="mb-6 rounded-2xl border border-zinc-200 bg-white p-4 shadow-sm md:rounded-3xl md:p-6">
             <div className="mb-5 flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <FaReceipt className="text-slate-400" />
+                <FaReceipt className="text-slate-500" />
                 <h2 className="text-base font-semibold text-slate-900 md:text-lg">
                   Participants Breakdown
                 </h2>
@@ -713,14 +678,16 @@ export default function SplitCalculated() {
                           p.netBalance > 0
                             ? "text-emerald-600"
                             : p.netBalance < 0
-                            ? "text-rose-600"
+                            ? "text-rose-700"
                             : "text-slate-500"
                         }`}
                       >
                         {p.netBalance > 0
                           ? `+${formatNPR(p.netBalance)} (Receives)`
-                          : p.netBalance < 0
+                          : p.netBalance < 0 && p.balanceDue > 0
                           ? `-${formatNPR(p.balanceDue)} (Owes)`
+                          : p.netBalance < 0
+                          ? "Paid back"
                           : "Settled"}
                       </p>
                     </div>
@@ -732,6 +699,7 @@ export default function SplitCalculated() {
           </div>
 
           {/* Finish & Archive Button */}
+          {isHost ? (
           <div className="mb-6">
             <button
               type="button"
@@ -742,10 +710,24 @@ export default function SplitCalculated() {
               {finishing ? <FaSpinner className="animate-spin" /> : <FaArchive />}
               FINISH & ARCHIVE
             </button>
-            <p className="mt-3 text-center text-xs text-slate-400">
+            <p className="mt-3 text-center text-xs text-slate-500">
               Archiving will save this split to your history and notify unpaid members.
             </p>
           </div>
+          ) : (
+          <div className="mb-6">
+            <button
+              type="button"
+              onClick={() => navigate("/dashboard")}
+              className="flex w-full items-center justify-center gap-2 rounded-full border border-zinc-300 bg-white px-6 py-3 text-base font-semibold text-slate-800 transition hover:bg-zinc-50 md:px-8 md:py-4"
+            >
+              Back to dashboard
+            </button>
+            <p className="mt-3 text-center text-xs text-slate-500">
+              The host will archive this split once everyone is settled.
+            </p>
+          </div>
+          )}
         </div>
       </main>
     </div>

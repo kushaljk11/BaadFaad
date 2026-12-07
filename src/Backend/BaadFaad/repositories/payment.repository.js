@@ -1,5 +1,6 @@
 import { getPrisma } from '../config/prisma.js';
 import { fromPaisa, toPaisa } from '../utils/money.js';
+import { loadSplitDto, outstandingDebtsOf } from './split.repository.js';
 
 const amountNumber = (paisa) => Number(fromPaisa(paisa));
 
@@ -13,13 +14,14 @@ export async function reserveGatewayTransaction({ userId, splitId, productId, pr
       if (!user) return { status: 'user-not-found' };
       let participant = null;
       if (splitId) {
-        participant = await tx.splitParticipant.findFirst({
-          where: { splitId, userId },
-          include: { paymentAllocations: { where: { payment: { status: 'VERIFIED' } } } },
-        });
+        participant = await tx.splitParticipant.findFirst({ where: { splitId, userId }, select: { id: true } });
         if (!participant) return { status: 'split-forbidden' };
-        const paid = participant.paymentAllocations.reduce((sum, row) => sum + row.amountPaisa, 0n);
-        if (amountPaisa > participant.amountPaisa - paid) return { status: 'amount-exceeds-due' };
+        // What this user may pay is their remaining net debt to creditors (after
+        // cash/manual settlements), not their gross share: a creditor owes nothing.
+        const debts = outstandingDebtsOf(await loadSplitDto(tx, splitId), participant.id);
+        const remaining = debts.reduce((sum, d) => sum + d.remainingPaisa, 0n);
+        if (remaining <= 0n) return { status: 'nothing-due' };
+        if (amountPaisa > remaining) return { status: 'amount-exceeds-due' };
       }
       const transaction = await tx.transaction.create({ data: {
         userId, splitId: splitId || null, customerDetails: { name: user.name, email: user.email },
@@ -59,6 +61,7 @@ export async function completeGatewayTransaction({ productId, userId, paidAmount
     if (transaction.splitId) {
       const participant = await tx.splitParticipant.findFirst({ where: { splitId: transaction.splitId, userId } });
       if (!participant) throw new Error('Transaction split participant no longer exists');
+      const debtsBefore = await loadSplitDto(tx, transaction.splitId);
       await tx.payment.create({ data: {
         splitId: transaction.splitId, paidByUserId: userId, amountPaisa: paidAmountPaisa,
         method: transaction.payment_gateway, status: 'VERIFIED', note: `gateway:${transaction.id}`, verifiedAt: new Date(),
@@ -70,27 +73,24 @@ export async function completeGatewayTransaction({ productId, userId, paidAmount
       const paid = aggregate._sum.amountPaisa ?? 0n;
       await tx.splitParticipant.update({ where: { id: participant.id }, data: { status: paid >= participant.amountPaisa ? 'PAID' : paid > 0n ? 'PARTIAL' : 'UNPAID' } });
 
-      // Also record in SettlementPayment ledger for reimbursement tracking
-      const splitWithParticipants = await tx.split.findUnique({
-        where: { id: transaction.splitId },
-        include: { relationalParticipants: true },
-      });
-      const creditor = splitWithParticipants?.relationalParticipants.find(
-        (p) => (p.paidAmountPaisa || 0n) > p.amountPaisa
-      ) || splitWithParticipants?.relationalParticipants.find((p) => p.userId === splitWithParticipants.createdBy);
-
-      if (creditor && creditor.id !== participant.id) {
+      // Record the repayment in the settlement ledger, spread across the
+      // creditors this participant actually owes (computed before this payment).
+      let left = paidAmountPaisa;
+      for (const debt of outstandingDebtsOf(debtsBefore, participant.id)) {
+        if (left <= 0n) break;
+        const portion = left < debt.remainingPaisa ? left : debt.remainingPaisa;
         await tx.settlementPayment.create({
           data: {
             splitId: transaction.splitId,
             fromParticipantId: participant.id,
-            toParticipantId: creditor.id,
-            amountPaisa: paidAmountPaisa,
+            toParticipantId: debt.toParticipantId,
+            amountPaisa: portion,
             method: transaction.payment_gateway.toUpperCase(),
             note: `gateway:${transaction.id}`,
             recordedByUserId: userId,
           },
         });
+        left -= portion;
       }
     }
     return { status: 'completed', transaction: await tx.transaction.findUnique({ where: { id: transaction.id } }) };

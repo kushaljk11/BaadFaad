@@ -19,7 +19,8 @@ import { formatNPR } from "../../utills/formatNPR";
 
 export default function Nudge() {
   const { groupId } = useParams();
-  const [members, setMembers] = useState([]);
+  const [rawMembers, setMembers] = useState([]);
+  const [sentIds, setSentIds] = useState(() => new Set());
   const [group, setGroup] = useState(null);
   const [splitData, setSplitData] = useState(null);
   const [sendingAll, setSendingAll] = useState(false);
@@ -74,7 +75,6 @@ export default function Nudge() {
                 ? (b.reimbursementRemaining !== undefined ? b.reimbursementRemaining : Math.abs(netBalance))
                 : 0;
               const isSettled = !isDebtor || due <= 0 || b.paymentStatus === "paid";
-              const canNudge = canCurrentUserNudge && !isSettled && Boolean(String(email).trim());
               return {
                 _id: b.participant || b.user?._id || b._id,
                 splitParticipantId: b._id,
@@ -89,12 +89,6 @@ export default function Nudge() {
                 status: isSettled ? (netBalance > 0 ? "Creditor (To Receive)" : "Fully Settled") : "Pending Reimbursement",
                 amount: formatNPR(due),
                 pending: !isSettled,
-                action: isSettled ? "Settled" : canNudge ? "Anonymous Nudge" : "No Email",
-                actionStyle: isSettled
-                  ? "bg-zinc-100 text-slate-400"
-                  : canNudge
-                    ? "bg-emerald-100 text-emerald-700"
-                    : "bg-orange-100 text-orange-700",
               };
             });
             setMembers(mapped);
@@ -113,10 +107,6 @@ export default function Nudge() {
             status: p.isHost ? "Fully Settled" : "Pending Payment",
             amount: formatNPR(Math.max(0, (p.share || 0) - (p.paid || 0))),
             pending: !p.isHost,
-            action: p.isHost ? "Settled" : "Anonymous Nudge",
-            actionStyle: p.isHost
-              ? "bg-zinc-100 text-slate-400"
-              : "bg-emerald-100 text-emerald-700",
           }));
           setMembers(mapped);
         }
@@ -130,7 +120,27 @@ export default function Nudge() {
     fetchData();
   }, [groupId]);
 
-  const handleSendNudge = async (member) => {
+  // Derive each member's action at render time so it reflects the loaded
+  // group/split (and therefore who is allowed to nudge).
+  const members = useMemo(() => rawMembers.map((m) => {
+    const hasEmail = Boolean(String(m.email || "").trim()) && !/@local$/i.test(String(m.email));
+    let action;
+    let actionStyle;
+    if (!m.pending) {
+      action = "Settled"; actionStyle = "bg-zinc-100 text-slate-500";
+    } else if (sentIds.has(m._id)) {
+      action = "Nudge Sent"; actionStyle = "bg-zinc-100 text-slate-500";
+    } else if (!canCurrentUserNudge) {
+      action = "Host only"; actionStyle = "bg-zinc-100 text-slate-500";
+    } else if (!hasEmail) {
+      action = "No Email"; actionStyle = "bg-orange-100 text-orange-700";
+    } else {
+      action = "Anonymous Nudge"; actionStyle = "bg-emerald-100 text-emerald-700";
+    }
+    return { ...m, action, actionStyle };
+  }), [rawMembers, sentIds, canCurrentUserNudge]);
+
+  const handleSendNudge = async (member, { silent = false } = {}) => {
     if (!member.email) {
       toast.error(`${member.name} has no email address. Add an email to send nudge.`);
       return false;
@@ -138,14 +148,14 @@ export default function Nudge() {
     if (member.action === "Settled" || member.action === "Nudge Sent") return false;
 
     if (!canCurrentUserNudge) {
-      toast.error(highestPayerPaid > 0 ? "Only the highest payer can send nudges right now." : "Only the group host can send nudges right now.");
+      toast.error("Only the host or someone who is owed money can send nudges.");
       return false;
     }
 
     const nudgeAmount = member.due || member.share || 0;
     if (nudgeAmount <= 0) {
       toast.error(`${member.name} has no pending balance to nudge about`);
-      return;
+      return false;
     }
 
     setSendingId(member._id);
@@ -183,15 +193,8 @@ export default function Nudge() {
         return false;
       }
 
-      // Update local state
-      setMembers((prev) =>
-        prev.map((m) =>
-          m._id === member._id
-            ? { ...m, action: "Nudge Sent", actionStyle: "bg-zinc-100 text-slate-400" }
-            : m
-        )
-      );
-      toast.success(`Nudge sent to ${member.name}!`);
+      setSentIds((prev) => new Set(prev).add(member._id));
+      if (!silent) toast.success(`Nudge sent to ${member.name}!`);
       return true;
     } catch (err) {
       console.error("Failed to send nudge:", err);
@@ -216,7 +219,7 @@ export default function Nudge() {
     }
 
     if (!canCurrentUserNudge) {
-      toast.error(highestPayerPaid > 0 ? "Only the highest payer can send nudges right now." : "Only the group host can send nudges right now.");
+      toast.error("Only the host or someone who is owed money can send nudges.");
       setSendingAll(false);
       return;
     }
@@ -224,7 +227,7 @@ export default function Nudge() {
     let deliveredCount = 0;
     let failedCount = 0;
     for (const member of pending) {
-      const delivered = await handleSendNudge(member);
+      const delivered = await handleSendNudge(member, { silent: true });
       if (delivered) deliveredCount++;
       else failedCount++;
     }
@@ -386,7 +389,7 @@ export default function Nudge() {
                     type="button"
                     aria-label={`${member.action === "Settled" ? "Already settled" : `Send nudge to ${member.name}`}`}
                     className={`inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold ${member.actionStyle}`}
-                    disabled={member.action === "Settled" || member.action === "Nudge Sent" || sendingId === member._id}
+                    disabled={member.action !== "Anonymous Nudge" || sendingId === member._id || sendingAll}
                     onClick={() => handleSendNudge(member)}
                   >
                     {sendingId === member._id ? (

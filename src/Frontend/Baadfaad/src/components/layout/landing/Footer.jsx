@@ -52,20 +52,20 @@ export default function Footer() {
                     <div>
                         <h4 className="mb-4 text-xl font-semibold text-white">Links</h4>
                         <ul className="space-y-3 text-sm text-slate-400">
-                            <li><a href="#about" className="hover:text-white">About Us</a></li>
-                            <li><a href="#features" className="hover:text-white">Features</a></li>
-                            <li><a href="#contact" className="hover:text-white">Contact</a></li>
-                            <li><a href="#privacy" className="hover:text-white">Privacy Policy</a></li>
+                            <li><a href="/about" className="hover:text-white">About Us</a></li>
+                            <li><a href="/#features" className="hover:text-white">Features</a></li>
+                            <li><a href="/#how-it-works" className="hover:text-white">How it works</a></li>
+                            <li><a href="/contact" className="hover:text-white">Contact</a></li>
                         </ul>
                     </div>
 
                     <div>
-                        <h4 className="mb-4 text-xl font-semibold text-white">Community</h4>
+                        <h4 className="mb-4 text-xl font-semibold text-white">Get started</h4>
                         <ul className="space-y-3 text-sm text-slate-400">
-                            <li><a href="#help" className="hover:text-white">Help Center</a></li>
-                            <li><a href="#clashathon" className="hover:text-white">Clash-A-Thon 2026</a></li>
-                            <li><a href="#api" className="hover:text-white">Developer API</a></li>
-                            <li><a href="#assets" className="hover:text-white">Brand Assets</a></li>
+                            <li><a href="/login" className="hover:text-white">Sign in</a></li>
+                            <li><a href="/join-session" className="hover:text-white">Join a split</a></li>
+                            <li><a href="/split/create" className="hover:text-white">Start a split</a></li>
+                            <li><a href="/contact" className="hover:text-white">Help &amp; support</a></li>
                         </ul>
                     </div>
                 </div>
@@ -73,10 +73,7 @@ export default function Footer() {
                 <div className="mt-14 border-t border-slate-800 pt-8">
                     <div className="flex flex-col gap-4 text-sm text-slate-400 sm:flex-row sm:items-center sm:justify-between">
                         <p>© 2026 BaadFaad Inc. All rights reserved.</p>
-                        <div className="flex items-center gap-6">
-                            <a href="#terms" className="hover:text-slate-300">Terms of Service</a>
-                            <a href="#cookies" className="hover:text-slate-300">Cookie Policy</a>
-                        </div>
+                        <p>Split bills, not friendships.</p>
                     </div>
                 </div>
             </div>

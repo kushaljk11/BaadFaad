@@ -16,6 +16,7 @@ import { FaSpinner, FaUsers, FaCheckCircle } from "react-icons/fa";
 import api from "../../config/config";
 import toast from "react-hot-toast";
 import { useAuth } from "../../context/authState";
+import { queryParam } from "../../utills/helper";
 
 export default function JoinSplit() {
   const navigate = useNavigate();
@@ -28,9 +29,9 @@ export default function JoinSplit() {
   const [detectedType, setDetectedType] = useState(null);
   const joinAttemptKeyRef = useRef("");
 
-  const splitId = searchParams.get("splitId");
-  const sessionId = searchParams.get("sessionId");
-  const groupId = searchParams.get("groupId");
+  const splitId = queryParam(searchParams, "splitId");
+  const sessionId = queryParam(searchParams, "sessionId");
+  const groupId = queryParam(searchParams, "groupId");
   const inviteToken = searchParams.get("invite");
   const type = searchParams.get("type");
   const pathname = location.pathname || '';
@@ -262,7 +263,7 @@ export default function JoinSplit() {
               )}
             </button>
 
-            <p className="mt-4 text-center text-xs text-slate-400">
+            <p className="mt-4 text-center text-xs text-slate-500">
               You'll be added to the split session immediately
             </p>
           </div>

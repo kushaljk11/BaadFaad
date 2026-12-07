@@ -27,6 +27,8 @@ import api from "../../config/config";
 import useSessionSocket from "../../hooks/useSessionSocket";
 import { ConnectionPill, SkeletonCard } from "../../components/common/primitives";
 import LoadingButton from "../../components/common/LoadingButton";
+import { queryParam, buildPath } from "../../utills/helper";
+import toast from "react-hot-toast";
 
 export default function ReadyToSplit() {
   const navigate = useNavigate();
@@ -37,10 +39,10 @@ export default function ReadyToSplit() {
   const [group, setGroup] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const splitId = searchParams.get("splitId");
-  const sessionId = searchParams.get("sessionId");
+  const splitId = queryParam(searchParams, "splitId");
+  const sessionId = queryParam(searchParams, "sessionId");
   const type = searchParams.get("type");
-  const groupId = searchParams.get("groupId");
+  const groupId = queryParam(searchParams, "groupId");
   const inviteToken = searchParams.get("invite");
   const { isAuthenticated } = useAuth();
 
@@ -75,17 +77,15 @@ export default function ReadyToSplit() {
   }, [fetchSession]);
 
   const handleParticipantJoined = useCallback((data) => {
-    if (data?.participants) {
-      setSession((prev) => ({ ...(prev || {}), participants: data.participants }));
-      return;
-    }
-    if (data?.session) {
-      setSession(data.session);
-    }
-  }, []);
+    if (data?.newParticipant?.name) toast.success(`${data.newParticipant.name} joined`);
+    // Group joins carry group members, session joins carry session rows:
+    // refetch rather than trusting either payload shape.
+    fetchSession();
+  }, [fetchSession]);
 
+  // Group invites join the group, so listen on the group room for group splits.
   const { connectionStatus } = useSessionSocket(
-    sessionId,
+    type === "group" && groupId ? groupId : sessionId,
     handleParticipantJoined,
     null,
     null,
@@ -143,16 +143,14 @@ export default function ReadyToSplit() {
     }
 
     navigate(
-      `/split/joined?splitId=${splitId}&sessionId=${sessionId}&type=${
-        type || (groupId ? "group" : "session")
-      }${groupId ? `&groupId=${groupId}` : ""}`
+      buildPath("/split/joined", { splitId, sessionId, type: type || (groupId ? "group" : "session"), groupId })
     );
   };
 
   const qrCodeImage =
     groupId || type === "group" ? group?.qrCode || session?.qrCode : session?.qrCode;
 
-  const participantCount = session?.participants?.length || 0;
+  const participantCount = (type === "group" && group?.members ? group.members.length : session?.participants?.length) || 0;
 
   return (
     <div className="flex min-h-screen bg-zinc-50">
@@ -206,7 +204,7 @@ export default function ReadyToSplit() {
                         className="mx-auto h-44 w-44 rounded-xl object-contain"
                       />
                     ) : (
-                      <div className="mx-auto flex h-44 w-44 items-center justify-center rounded-xl bg-zinc-100 text-zinc-400">
+                      <div className="mx-auto flex h-44 w-44 items-center justify-center rounded-xl bg-zinc-100 text-slate-500">
                         <FaQrcode className="text-5xl" />
                       </div>
                     )}
@@ -271,9 +269,7 @@ export default function ReadyToSplit() {
                   type="button"
                   onClick={() =>
                     navigate(
-                      `/split/scan?splitId=${splitId}&sessionId=${sessionId}&type=${
-                        type || (groupId ? "group" : "session")
-                      }${groupId ? `&groupId=${groupId}` : ""}`
+                      buildPath("/split/scan", { splitId, sessionId, type: type || (groupId ? "group" : "session"), groupId })
                     )
                   }
                   className="w-full flex items-center justify-center gap-2 py-3 text-xs font-semibold text-slate-600 hover:text-slate-900 cursor-pointer"

@@ -81,7 +81,6 @@ export const updateContributions = async (req, res) => {
     });
     if (result.status === 'not-found') return sendResponse(res, 404, false, 'Split not found');
     broadcastSplitEvent(req.params.id, 'contribution:updated', { splitId: req.params.id });
-    broadcastSplitEvent(req.params.id, 'settlement:updated', { splitId: req.params.id });
     return sendResponse(res, 200, true, 'Contributions updated successfully', { split: result.split });
   } catch (error) { return fail(res, error); }
 };
@@ -96,7 +95,7 @@ export const updateParticipantPayment = async (req, res) => {
     });
     if (result.status === 'not-found') return sendResponse(res, 404, false, 'Split not found');
     if (result.status === 'bad-index') return sendResponse(res, 400, false, 'Invalid participant index');
-    if (result.status === 'forbidden') return sendResponse(res, 403, false, 'You can only update your own payment');
+    if (result.status === 'forbidden') return sendResponse(res, 403, false, 'Only the split host can record payments');
     broadcastSplitEvent(req.params.id, 'settlement:updated', { splitId: req.params.id });
     return sendResponse(res, 200, true, 'Participant payment updated', { split: result.split });
   } catch (error) { return fail(res, error); }

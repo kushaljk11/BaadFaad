@@ -124,7 +124,7 @@ export default function MoreSheet({ isOpen, onClose }) {
             <span>Sign Out</span>
           </button>
 
-          <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-slate-400">
+          <div className="flex items-center justify-center gap-1.5 pt-1 text-[11px] text-slate-500">
             <FaShieldAlt className="text-[10px] text-emerald-600" />
             <span>Safe & deterministic financial calculation</span>
           </div>

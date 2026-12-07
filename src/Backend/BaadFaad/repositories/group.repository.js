@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { getPrisma } from '../config/prisma.js';
 import { allocateEvenly, fromPaisa, toPaisa } from '../utils/money.js';
 import { consumeInvitation } from '../utils/invitation.js';
+import { reconcileSplitParticipants } from './split.repository.js';
 
 const userDto = (user) => user && ({
   _id: user.id, id: user.id, name: user.name, fullName: user.name,
@@ -162,13 +163,16 @@ export async function recalculateGroupSplit(groupId) {
       items: [],
     }));
     await tx.split.update({ where: { id: split.id }, data: { totalPaisa, breakdown, status: 'calculated', calculatedAt: new Date() } });
+    const keepIds = [];
     for (const [sortOrder, member] of group.relationalMembers.entries()) {
-      await tx.splitParticipant.upsert({
+      const saved = await tx.splitParticipant.upsert({
         where: { splitId_userId: { splitId: split.id, userId: member.userId } },
         create: { splitId: split.id, userId: member.userId, displayName: member.user.name, email: member.user.email, amountPaisa: amountMap.get(member.userId), sortOrder },
         update: { displayName: member.user.name, email: member.user.email, amountPaisa: amountMap.get(member.userId), sortOrder },
       });
+      keepIds.push(saved.id);
     }
+    await reconcileSplitParticipants(tx, split.id, keepIds, totalPaisa);
     return split.id;
   });
 }
