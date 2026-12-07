@@ -140,7 +140,7 @@ export default function ParticipantEntry({
                     type="button"
                     onClick={() => handleRemove(p.id)}
                     aria-label={`Remove ${p.name}`}
-                    className="rounded-full p-1 text-zinc-400 transition hover:bg-red-50 hover:text-red-500"
+                    className="rounded-full p-1 text-slate-500 transition hover:bg-red-50 hover:text-red-500"
                   >
                     <FaTimes className="text-[10px]" />
                   </button>

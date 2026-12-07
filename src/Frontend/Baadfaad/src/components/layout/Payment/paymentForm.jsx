@@ -14,7 +14,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import api from "../../../config/config";
 import { useAuth } from "../../../context/authState";
-import { generateUniqueId } from "../../../utills/helper";
+import { generateUniqueId, queryParam } from "../../../utills/helper";
 import { formatNPR } from "../../../utills/formatNPR";
 import LoadingButton from "../../common/LoadingButton";
 import MoneyInput from "../../common/MoneyInput";
@@ -28,7 +28,7 @@ export default function PaymentForm() {
 
   const amountFromQuery = searchParams.get("amount") || "";
   const gatewayFromQuery = searchParams.get("gateway") || "esewa";
-  const splitIdFromQuery = searchParams.get("splitId") || "";
+  const splitIdFromQuery = queryParam(searchParams, "splitId") || "";
 
   const [formData, setFormData] = useState({
     customerName: user?.name || "",

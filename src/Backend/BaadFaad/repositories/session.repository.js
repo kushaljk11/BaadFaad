@@ -169,3 +169,42 @@ export async function canAccessRealtimeRoom(roomId, userId, hostOnly = false) {
   });
   return Boolean(groupMembership);
 }
+
+/**
+ * Host adds a friend who has no account/phone to the live session. They get a
+ * share like everyone else; the host settles on their behalf.
+ */
+export async function addGuestToSession({ sessionId, hostId, name }) {
+  const prisma = getPrisma();
+  return prisma.$transaction(async (tx) => {
+    const host = await tx.sessionParticipant.findFirst({ where: { sessionId, userId: hostId, isHost: true, leftAt: null } });
+    if (!host) return { status: 'forbidden' };
+    const session = await tx.session.findUnique({ where: { id: sessionId }, select: { endDate: true } });
+    if (!session) return { status: 'not-found' };
+    if (session.endDate && session.endDate < new Date()) return { status: 'expired' };
+    const count = await tx.sessionParticipant.count({ where: { sessionId, leftAt: null } });
+    if (count >= 100) return { status: 'full' };
+    const participant = await tx.participant.create({
+      data: { name, email: `guest-${crypto.randomUUID()}@local` },
+    });
+    await tx.sessionParticipant.create({
+      data: { sessionId, participantId: participant.id, displayName: name, isHost: false },
+    });
+    const updated = await tx.session.findUnique({ where: { id: sessionId }, include: participantInclude });
+    return { status: 'added', session: toSessionDto(updated) };
+  });
+}
+
+/** Host removes an offline guest (not a registered user) from the session. */
+export async function removeGuestFromSession({ sessionId, hostId, sessionParticipantId }) {
+  const prisma = getPrisma();
+  return prisma.$transaction(async (tx) => {
+    const host = await tx.sessionParticipant.findFirst({ where: { sessionId, userId: hostId, isHost: true, leftAt: null } });
+    if (!host) return { status: 'forbidden' };
+    const row = await tx.sessionParticipant.findFirst({ where: { id: sessionParticipantId, sessionId, leftAt: null } });
+    if (!row || !row.participantId) return { status: 'not-found' };
+    await tx.sessionParticipant.update({ where: { id: row.id }, data: { leftAt: new Date() } });
+    const updated = await tx.session.findUnique({ where: { id: sessionId }, include: participantInclude });
+    return { status: 'removed', session: toSessionDto(updated) };
+  });
+}

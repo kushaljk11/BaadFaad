@@ -90,6 +90,16 @@ export default defineConfig({
               cacheName: 'google-fonts-stylesheets',
             },
           },
+          {
+            // Font files are immutable; cache them so the app font works offline.
+            urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-webfonts',
+              expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
+              cacheableResponse: { statuses: [0, 200] },
+            },
+          },
         ],
         // Ensure SPA routing works offline — navigations fall back to index.html
         navigateFallback: '/index.html',

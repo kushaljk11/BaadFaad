@@ -26,15 +26,24 @@ export default function ContributionManager({
   const [singlePayerId, setSinglePayerId] = useState("");
   const [multiDrafts, setMultiDrafts] = useState({});
   const [saving, setSaving] = useState(false);
+  // True while the host has unsaved edits; incoming realtime refreshes must not wipe them.
+  const [dirty, setDirty] = useState(false);
 
-  // Initialize from split.contributions or existing participant.paidAmount
+  // Only re-initialise when the saved contributions actually change, not on
+  // every refetch (each one produces new array identities).
+  const savedSignature = participants
+    .map((p) => `${p._id || p.id || p.user?._id || ""}:${Number(p.paidAmount || 0)}`)
+    .join("|") + `#${totalAmount}`;
+
+  // Initialize from the participants' recorded merchant contributions
   useEffect(() => {
-    if (!participants || participants.length === 0) return;
+    if (!participants || participants.length === 0 || dirty) return;
 
-    const existingContribs = split?.contributions || [];
+    // The API lists every participant in split.contributions (most with 0),
+    // so count only real payers.
     const nonZeroContribs = participants.filter((p) => Number(p.paidAmount || 0) > 0);
 
-    if (existingContribs.length > 1 || nonZeroContribs.length > 1) {
+    if (nonZeroContribs.length > 1) {
       setPayerMode("multiple");
       const drafts = {};
       participants.forEach((p) => {
@@ -56,7 +65,8 @@ export default function ContributionManager({
       });
       setMultiDrafts(drafts);
     }
-  }, [split?.contributions, participants, totalAmount]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSignature, dirty]);
 
   const currentContributions = useMemo(() => {
     if (payerMode === "single") {
@@ -83,6 +93,7 @@ export default function ContributionManager({
   }, [totalAmount, currentContributions]);
 
   const handleSinglePayerChange = (newPayerId) => {
+    setDirty(true);
     setSinglePayerId(newPayerId);
     const drafts = {};
     participants.forEach((p) => {
@@ -94,6 +105,7 @@ export default function ContributionManager({
 
   const handleMultiAmountChange = (participantId, val) => {
     const num = Math.max(0, Number(val) || 0);
+    setDirty(true);
     setMultiDrafts((prev) => ({
       ...prev,
       [participantId]: num,
@@ -124,6 +136,7 @@ export default function ContributionManager({
 
       const res = await api.put(`/splits/${splitId}/contributions`, payload);
       toast.success("Payer contributions saved successfully!");
+      setDirty(false);
       if (onUpdated) onUpdated(res.data?.split);
     } catch (err) {
       console.error("Failed to save contributions:", err);
@@ -150,6 +163,7 @@ export default function ContributionManager({
             <button
               type="button"
               onClick={() => {
+                setDirty(true);
                 setPayerMode("single");
                 handleSinglePayerChange(singlePayerId || participants[0]?._id || "");
               }}
@@ -162,7 +176,10 @@ export default function ContributionManager({
             </button>
             <button
               type="button"
-              onClick={() => setPayerMode("multiple")}
+              onClick={() => {
+                setDirty(true);
+                setPayerMode("multiple");
+              }}
               className={`flex items-center gap-1 rounded-md px-2.5 py-1 transition ${
                 payerMode === "multiple" ? "bg-white text-slate-900 shadow-2xs font-semibold" : "text-slate-600 hover:text-slate-900"
               }`}
@@ -221,7 +238,7 @@ export default function ContributionManager({
                       <p className="text-xs font-semibold text-slate-900 truncate">
                         {p.name || p.displayName || "Participant"}
                       </p>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-slate-500">
                         Share: {formatNPR(p.shareAmount ?? p.amount ?? 0)}
                       </p>
                     </div>

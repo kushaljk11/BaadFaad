@@ -11,7 +11,7 @@
  */
 
 import React, { useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import DashboardShell from "../../components/layout/Dashboard/DashboardShell";
 import {
   FaBalanceScale,
@@ -57,10 +57,11 @@ const SPLIT_METHODS = [
 
 export default function CreateSplit() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [splitName, setSplitName] = useState("");
   const [splitType, setSplitType] = useState("equal");
   const [participants, setParticipants] = useState([]);
-  const [mode, setMode] = useState("session"); // 'session' or 'group'
+  const [mode, setMode] = useState(() => (searchParams.get("type") === "group" ? "group" : "session")); // 'session' or 'group'
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -91,8 +92,10 @@ export default function CreateSplit() {
       }
 
       // 1. Create Split Record
+      // The bill total is unknown until items are added, so the split starts
+      // as equal; the chosen method is applied on the breakdown screen.
       const splitPayload = {
-        splitType,
+        splitType: "equal",
         totalAmount: 0,
         name: trimmed,
       };
@@ -107,6 +110,9 @@ export default function CreateSplit() {
 
       const splitRes = await api.post("/splits", splitPayload);
       const split = splitRes.data.split;
+      if (splitType !== "equal") {
+        try { localStorage.setItem(`splitMethod:${split._id}`, splitType); } catch { /* storage unavailable */ }
+      }
 
       // 2. Create Live Session
       const sessionRes = await api.post("/session", {

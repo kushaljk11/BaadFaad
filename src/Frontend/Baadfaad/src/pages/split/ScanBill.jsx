@@ -29,6 +29,7 @@ import useSessionSocket, { emitItemsUpdate, emitHostNavigate } from "../../hooks
 import { formatNPR } from "../../utills/formatNPR";
 import MoneyInput from "../../components/common/MoneyInput";
 import LoadingButton from "../../components/common/LoadingButton";
+import { queryParam, buildPath } from "../../utills/helper";
 
 const toBase64 = (file) =>
   new Promise((resolve, reject) => {
@@ -124,10 +125,10 @@ export default function ScanBill() {
   const [isHost, setIsHost] = useState(false);
   const [hostLoading, setHostLoading] = useState(true);
 
-  const sessionId = searchParams.get("sessionId");
-  const splitId = searchParams.get("splitId");
+  const sessionId = queryParam(searchParams, "sessionId");
+  const splitId = queryParam(searchParams, "splitId");
   const type = searchParams.get("type");
-  const groupId = searchParams.get("groupId");
+  const groupId = queryParam(searchParams, "groupId");
   const roomId = type === "group" ? groupId : sessionId;
 
   useEffect(() => {
@@ -160,65 +161,63 @@ export default function ScanBill() {
         return;
       }
 
-      if (!sessionId) {
+      // Direct (non-session) bill: whoever is here is setting it up.
+      if (!splitId) {
         setIsHost(true);
         setHostLoading(false);
         return;
       }
 
       try {
-        const sessionRes = await api.get(`/session/${sessionId}`);
-        const normalizeId = (v) => {
-          if (!v) return "";
-          if (typeof v === "string") return v;
-          if (typeof v === "object") return String(v._id || v.id || v);
-          return String(v);
-        };
-        const currentUserId = normalizeId(user?._id || user?.id);
-        const participants =
-          sessionRes.data?.participants || sessionRes.data?.session?.participants || [];
-        const normalized = participants.map((p) => {
-          const id =
-            p.user?._id ||
-            p.user?.id ||
-            p.participant?._id ||
-            p.participant?.id ||
-            p._id ||
-            p.id;
-          const name =
-            p.name ||
-            p.user?.name ||
-            p.participant?.name ||
-            p.email ||
-            p.user?.email ||
-            p.participant?.email ||
-            `User`;
-          return { id: String(id), name };
-        });
-        setParticipantsList(normalized);
-        const firstP = participants[0];
-        if (firstP && currentUserId) {
-          const hostId = normalizeId(firstP.user || firstP.participant || firstP._id);
-          setIsHost(hostId === currentUserId);
-        } else {
-          setIsHost(true);
+        // The host is the split's creator; never assume host on failure.
+        const splitRes = await api.get(`/splits/${splitId}`);
+        const split = splitRes.data?.split || splitRes.data;
+        const currentUserId = String(user?._id || user?.id || "");
+        setIsHost(String(split?.createdBy || "") === currentUserId);
+        // People to assign items to: live session members (the split's
+        // breakdown is empty until the bill is saved).
+        let people = (split?.breakdown || []).map((b) => ({ id: String(b.user?._id || b._id), name: b.name || "Participant" }));
+        if (sessionId) {
+          try {
+            const sessionRes = await api.get(`/session/${sessionId}`);
+            const rows = sessionRes.data?.participants || sessionRes.data?.session?.participants || [];
+            if (rows.length) {
+              people = rows.map((p) => ({
+                id: String(p.user?._id || p.user?.id || p.participant?._id || p._id || p.id),
+                name: p.name || p.user?.name || p.participant?.name || "Participant",
+              }));
+            }
+          } catch { /* assignment list is optional */ }
         }
+        setParticipantsList(people);
       } catch (err) {
-        console.error("Failed to load session for ScanBill:", err);
-        setIsHost(true);
+        console.error("Failed to load split for ScanBill:", err);
+        setIsHost(false);
       } finally {
         setHostLoading(false);
       }
     };
 
     detectHost();
-  }, [sessionId, user, type, groupId]);
+  }, [sessionId, splitId, user, type, groupId]);
 
   const onItemsUpdate = useCallback((data) => {
-    if (data?.items) {
-      setManualItems(data.items);
-    }
+    if (!data) return;
+    setScannedData(data.scannedData && Array.isArray(data.scannedData.items) ? data.scannedData : null);
+    setManualItems(Array.isArray(data.manualItems) ? data.manualItems : []);
   }, []);
+
+  // Latest bill state, so the host can re-broadcast it to late joiners.
+  const billRef = useRef({ scannedData: null, manualItems: [] });
+  useEffect(() => {
+    billRef.current = { scannedData, manualItems };
+  }, [scannedData, manualItems]);
+
+  const onParticipantJoined = useCallback(() => {
+    if (!isHost || !roomId) return;
+    const { scannedData: sd, manualItems: mi } = billRef.current;
+    if (sd || mi.length) emitItemsUpdate(roomId, sd, mi);
+  }, [isHost, roomId]);
 
   const onHostNavigate = useCallback(
     (data) => {
@@ -227,7 +226,7 @@ export default function ScanBill() {
     [navigate]
   );
 
-  useSessionSocket(roomId, null, onHostNavigate, onItemsUpdate);
+  useSessionSocket(roomId, onParticipantJoined, onHostNavigate, onItemsUpdate);
 
   const handleFileUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -280,7 +279,7 @@ export default function ScanBill() {
       setScannedData(newScannedData);
 
       if (roomId) {
-        emitItemsUpdate(roomId, [...parsedItems, ...manualItems]);
+        emitItemsUpdate(roomId, newScannedData, manualItems);
       }
     } catch (err) {
       console.error("OCR parse failed:", err);
@@ -327,22 +326,29 @@ export default function ScanBill() {
     setError("");
 
     if (roomId) {
-      const allItems = [...(scannedData?.items || []), ...updated];
-      emitItemsUpdate(roomId, allItems);
+      emitItemsUpdate(roomId, scannedData, updated);
     }
   };
 
   const handleRemoveManualItem = (index) => {
     const updated = manualItems.filter((_, idx) => idx !== index);
     setManualItems(updated);
-    if (roomId) {
-      const allItems = [...(scannedData?.items || []), ...updated];
-      emitItemsUpdate(roomId, allItems);
-    }
+    if (roomId) emitItemsUpdate(roomId, scannedData, updated);
   };
 
-  const allItemsList = [...(scannedData?.items || []), ...manualItems];
-  const billTotal = allItemsList.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
+  // Receipts printed in Nepal usually add 13% VAT and a 10% service charge on
+  // top of the line items. When the parsed grand total is higher than the sum
+  // of parsed items, carry the difference as an explicit charges line so the
+  // split covers what was actually paid.
+  const scannedItemsSum = (scannedData?.items || []).reduce((sum, item) => sum + (Number(item.price) || 0), 0);
+  const extraCharges = scannedData?.total
+    ? Math.round((Number(scannedData.total) - scannedItemsSum) * 100) / 100
+    : 0;
+  const chargeItems = extraCharges > 0.009
+    ? [{ name: "VAT & service charge", price: extraCharges, quantity: 1, unitPrice: extraCharges, isCharge: true }]
+    : [];
+  const allItemsList = [...(scannedData?.items || []), ...chargeItems, ...manualItems];
+  const billTotal = Math.round(allItemsList.reduce((sum, item) => sum + (Number(item.price) || 0), 0) * 100) / 100;
   const hasItems = allItemsList.length > 0;
 
   const handleContinue = async () => {
@@ -358,7 +364,12 @@ export default function ScanBill() {
       const receiptRes = await api.post("/receipts", {
         restaurant: scannedData?.restaurant || "Manual Bill",
         totalAmount: billTotal,
-        items: allItemsList,
+        // The API stores `price` as the unit price (line total = price × quantity).
+        items: allItemsList.map((item) => {
+          const quantity = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+          const unit = Number(item.unitPrice) > 0 ? Number(item.unitPrice) : (Number(item.price) || 0) / quantity;
+          return { name: String(item.name || "Item").slice(0, 200), price: Math.round(unit * 100) / 100, quantity };
+        }),
       });
 
       const receiptId =
@@ -376,8 +387,7 @@ export default function ScanBill() {
         });
 
         localStorage.setItem("currentSplit", JSON.stringify(updateRes.data.split));
-        const targetPath = `/split/breakdown?splitId=${splitId}&sessionId=${sessionId}&type=${type}${groupId ? `&groupId=${groupId}` : ""
-          }`;
+        const targetPath = buildPath("/split/breakdown", { splitId, sessionId, type, groupId });
 
         if (roomId) {
           emitHostNavigate(roomId, targetPath);
@@ -394,8 +404,7 @@ export default function ScanBill() {
 
         localStorage.setItem("currentSplit", JSON.stringify(splitRes.data.split));
         navigate(
-          `/split/breakdown?splitId=${splitRes.data.split._id}${sessionId ? `&sessionId=${sessionId}` : ""
-          }&type=${type || "direct"}${groupId ? `&groupId=${groupId}` : ""}`
+          buildPath("/split/breakdown", { splitId: splitRes.data.split._id, sessionId, type: type || "direct", groupId })
         );
       }
     } catch (err) {
@@ -511,10 +520,10 @@ export default function ScanBill() {
           </div>
 
           {!hasItems ? (
-            <div className="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/60 p-6 text-center text-slate-400">
+            <div className="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/60 p-6 text-center text-slate-500">
               <FaReceipt className="mx-auto text-xl text-slate-300 mb-2" />
               <p className="text-xs font-medium text-slate-600">No items yet</p>
-              <p className="text-[11px] text-slate-400 mt-0.5">
+              <p className="text-[11px] text-slate-500 mt-0.5">
                 Take a photo or enter items below
               </p>
             </div>
@@ -535,6 +544,15 @@ export default function ScanBill() {
                       <span className="font-semibold text-slate-900">
                         {formatNPR(item.price)}
                       </span>
+                    </div>
+                  ))}
+                  {chargeItems.map((item) => (
+                    <div
+                      key="charges"
+                      className="flex items-center justify-between rounded-xl bg-amber-50 p-3 border border-amber-200 text-xs"
+                    >
+                      <span className="font-semibold text-amber-900">{item.name}</span>
+                      <span className="font-semibold text-amber-900">{formatNPR(item.price)}</span>
                     </div>
                   ))}
                 </div>
@@ -562,7 +580,7 @@ export default function ScanBill() {
                           <button
                             type="button"
                             onClick={() => handleRemoveManualItem(idx)}
-                            className="p-1.5 text-zinc-400 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"
+                            className="p-1.5 text-slate-500 hover:text-red-500 rounded-lg hover:bg-red-50 transition-colors"
                             aria-label="Remove item"
                           >
                             <FaTrash className="text-xs" />

@@ -157,7 +157,7 @@ export default function AboutUs() {
             <h2 className="text-4xl font-semibold text-white">
               Ready to split smarter?
             </h2>
-            <p className="mx-auto mt-3 max-w-2xl text-slate-400">
+            <p className="mx-auto mt-3 max-w-2xl text-slate-500">
               Join thousands of students in Nepal who are saving friendships one
               dinner bill at a time.
             </p>

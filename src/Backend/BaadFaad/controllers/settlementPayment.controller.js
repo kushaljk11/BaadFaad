@@ -4,6 +4,7 @@ import {
   recordSettlementPayment,
 } from '../repositories/settlementPayment.repository.js';
 import { sendResponse } from '../utils/response.js';
+import { canReadSplit } from '../repositories/split.repository.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const validUuid = (v) => UUID.test(String(v ?? ''));
@@ -54,7 +55,6 @@ export const createSettlementPayment = async (req, res) => {
 
     // Real-time synchronization
     broadcastSplitEvent(splitId, 'settlement:updated', { splitId, payment: result.payment });
-    broadcastSplitEvent(splitId, 'split:updated', { splitId });
     if (result.split?.isFullySettled) {
       broadcastSplitEvent(splitId, 'session:completed', { splitId });
     }
@@ -76,6 +76,7 @@ export const getSettlementPayments = async (req, res) => {
   if (!validUuid(splitId)) return sendResponse(res, 400, false, 'Invalid split ID');
 
   try {
+    if (!(await canReadSplit(splitId, req.user.id))) return sendResponse(res, 404, false, 'Split not found');
     const payments = await listSettlementPayments(splitId);
     return res.status(200).json({
       success: true,

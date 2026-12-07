@@ -29,3 +29,29 @@ export function base64Decode(base64) {
     return null;
   }
 }
+/** True for values that should not appear in a URL ("", null, "null", "undefined"). */
+const isBlankParam = (value) =>
+  value === undefined || value === null || value === "" || value === "null" || value === "undefined";
+
+/**
+ * Read a query parameter, treating stringified null/undefined as missing.
+ * @param {URLSearchParams} searchParams
+ * @param {string} key
+ */
+export function queryParam(searchParams, key) {
+  const value = searchParams.get(key);
+  return isBlankParam(value) ? null : value;
+}
+
+/**
+ * Build an app path with query params, omitting blank values.
+ * buildPath("/split/scan", { splitId, sessionId: null }) -> "/split/scan?splitId=..."
+ */
+export function buildPath(pathname, params = {}) {
+  const qs = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (!isBlankParam(value)) qs.set(key, String(value));
+  });
+  const query = qs.toString();
+  return query ? `${pathname}?${query}` : pathname;
+}

@@ -1,3 +1,10 @@
+          {/* Data handling note */}
+          <p className="text-center text-xs text-gray-500 mt-6">
+            We only use your name and email to run your splits.{' '}
+            <a href="/contact" className="font-medium text-emerald-800 underline">
+              Questions? Contact us
+            </a>
+          </p>
 /**
  * @fileoverview Login Page
  * @description Authentication page supporting:
@@ -130,7 +137,7 @@ const Login = () => {
               Full Name
             </label>
             <div className="relative">
-              <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400">
+              <span className="absolute left-3 top-1/2 transform -translate-y-1/2 text-slate-500">
                 <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
                   <path fillRule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clipRule="evenodd" />
                 </svg>

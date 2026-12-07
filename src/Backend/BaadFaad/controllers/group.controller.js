@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import QRCode from 'qrcode';
-import { getIO } from '../config/socket.js';
+import { getIO, broadcastSplitEvent } from '../config/socket.js';
 import {
   addGroupMember,
   createGroupRecord,
@@ -12,6 +12,7 @@ import {
 } from '../repositories/group.repository.js';
 import { paginationFrom, paginationMeta } from '../utils/pagination.js';
 import { createInvitationToken } from '../utils/invitation.js';
+import { getPrisma } from '../config/prisma.js';
 
 const QR_BASE_URL = process.env.QR_BASE_URL
   || (process.env.FRONTEND_URL ? process.env.FRONTEND_URL.split(',')[0].trim() : '')
@@ -38,6 +39,23 @@ export const createGroup = async (req, res) => {
     if (memberIds.some((id) => !validUuid(id))) return error(res, 400, 'Invalid member userId');
     const id = randomUUID();
     const splitId = req.body?.splitId || null;
+    const sessionId = req.body?.sessionId || null;
+    if ((splitId && !validUuid(splitId)) || (sessionId && !validUuid(sessionId))) return error(res, 400, 'Invalid splitId or sessionId');
+    // A group may only be attached to a split/session the caller owns; otherwise
+    // joining the group would grant access to (and recalculate) someone else's split.
+    if (splitId || sessionId) {
+      const prisma = getPrisma();
+      if (splitId) {
+        const owned = await prisma.split.findFirst({ where: { id: splitId, createdBy }, select: { id: true } });
+        if (!owned) return error(res, 403, 'You can only create a group for a split you own');
+      }
+      if (sessionId) {
+        const session = await prisma.session.findUnique({ where: { id: sessionId }, select: { splitId: true, split: { select: { createdBy: true } } } });
+        if (!session || session.split?.createdBy !== createdBy || (splitId && session.splitId !== splitId)) {
+          return error(res, 403, 'You can only link a session you own');
+        }
+      }
+    }
     const invitation = createInvitationToken();
     const joinUrl = `${QR_BASE_URL.replace(/\/$/, '')}/group/join?groupId=${id}&splitId=${splitId || ''}&invite=${invitation.token}`;
     const qrCode = await QRCode.toDataURL(joinUrl, { errorCorrectionLevel: 'M', type: 'image/png', margin: 1, width: 300 });
@@ -50,7 +68,7 @@ export const createGroup = async (req, res) => {
       defaultCurrency: String(req.body?.defaultCurrency || 'NPR').toUpperCase().slice(0, 3),
       image: COVERS[Math.floor(Math.random() * COVERS.length)],
       splitId,
-      sessionId: req.body?.sessionId || null,
+      sessionId,
       qrCode,
       invitation: {
         tokenHash: invitation.tokenHash,
@@ -105,9 +123,12 @@ export const joinGroup = async (req, res) => {
     const result = await addGroupMember({ groupId, actorId: req.user.id, userId: req.user.id, inviteToken: req.body.inviteToken, requireInvitation: true });
     if (result.status === 'not-found') return error(res, 404, 'Group not found');
     if (result.status === 'invalid-invitation') return error(res, 403, 'Invitation is invalid, expired, or revoked');
-    const splitId = await recalculateGroupSplit(groupId);
-    emit(groupId, 'participant-joined', { participants: result.group.members, newParticipant: result.group.members.find((m) => m.id === req.user.id) });
-    if (splitId) emit(groupId, 'split-updated', { splitId });
+    // A repeat join must not reallocate (and so reset) the split.
+    if (result.status !== 'exists') {
+      const splitId = await recalculateGroupSplit(groupId);
+      emit(groupId, 'participant-joined', { participants: result.group.members, newParticipant: result.group.members.find((m) => m.id === req.user.id) });
+      if (splitId) broadcastSplitEvent(splitId, 'split:updated', { splitId });
+    }
     return res.json({ success: true, message: result.status === 'exists' ? 'Already a member of this group' : 'Joined group successfully', data: result.group });
   } catch (cause) {
     console.error('Join group failed:', cause);
@@ -122,7 +143,8 @@ export const addMember = async (req, res) => {
   const result = await addGroupMember({ groupId, actorId: req.user.id, userId, ownerOnly: true });
   if (result.status === 'not-found') return error(res, 404, 'Group not found');
   if (result.status === 'exists') return error(res, 409, 'User is already a member of this group');
-  await recalculateGroupSplit(groupId);
+  const addedSplitId = await recalculateGroupSplit(groupId);
+  if (addedSplitId) broadcastSplitEvent(addedSplitId, 'split:updated', { splitId: addedSplitId });
   return res.json({ success: true, message: 'Member added successfully', data: result.group });
 };
 
@@ -133,7 +155,8 @@ export const removeMember = async (req, res) => {
   if (result.status === 'not-found') return error(res, 404, 'Group not found');
   if (result.status === 'owner') return error(res, 403, 'Cannot remove group creator');
   if (result.status === 'not-member') return error(res, 404, 'User is not a member of this group');
-  await recalculateGroupSplit(groupId);
+  const removedSplitId = await recalculateGroupSplit(groupId);
+  if (removedSplitId) broadcastSplitEvent(removedSplitId, 'split:updated', { splitId: removedSplitId });
   return res.json({ success: true, message: 'Member removed successfully', data: result.group });
 };
 

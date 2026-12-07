@@ -14,7 +14,6 @@ import { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import DashboardShell from "../../components/layout/Dashboard/DashboardShell";
 import api from "../../config/config";
-import socket from "../../config/socket";
 import toast from "react-hot-toast";
 import {
   FaSpinner,
@@ -31,6 +30,7 @@ import {
   FaInfoCircle,
 } from "react-icons/fa";
 import { formatNPR } from "../../utills/formatNPR";
+import { useSplitEvents } from "../../hooks/useSessionSocket";
 
 const getInitials = (name) =>
   (name || "?")
@@ -98,23 +98,8 @@ export default function Settlement() {
     if (groupId) fetchGroupAndSplit();
   }, [groupId, fetchGroupAndSplit]);
 
-  // Real-time synchronization for settlements
-  useEffect(() => {
-    if (!groupId) return;
-    const handler = () => {
-      fetchGroupAndSplit();
-    };
-    socket.on("split:updated", handler);
-    socket.on("contribution:updated", handler);
-    socket.on("settlement:updated", handler);
-    socket.on("session:completed", handler);
-    return () => {
-      socket.off("split:updated", handler);
-      socket.off("contribution:updated", handler);
-      socket.off("settlement:updated", handler);
-      socket.off("session:completed", handler);
-    };
-  }, [groupId, fetchGroupAndSplit]);
+  // Real-time synchronization: join the group room and refetch on this split's events.
+  useSplitEvents(groupId, split?._id || group?.splitId || null, fetchGroupAndSplit);
 
   // Settlement-specific financial totals
   const totalExpense = split?.summary?.totalExpense ?? (split?.totalAmount || 0);
@@ -345,7 +330,7 @@ export default function Settlement() {
 
         {/* Informational Banner */}
         <div className="mb-5 rounded-2xl bg-zinc-100 border border-zinc-200 p-3 text-xs text-slate-600 flex items-start gap-2.5">
-          <FaInfoCircle className="mt-0.5 text-slate-400 shrink-0" />
+          <FaInfoCircle className="mt-0.5 text-slate-500 shrink-0" />
           <div>
             <strong>Financial Layering:</strong> Merchant payments (who paid the original bill) and settlement reimbursements (who gave money to whom) are recorded independently. The host or creditor can record repayments physically received below.
           </div>
@@ -361,7 +346,7 @@ export default function Settlement() {
             <p className="mt-1 text-2xl font-bold text-slate-900">
               {formatNPR(totalExpense)}
             </p>
-            <p className="mt-2 text-[11px] text-slate-400">Total bill at merchant</p>
+            <p className="mt-2 text-[11px] text-slate-500">Total bill at merchant</p>
           </article>
 
           {/* Total to Settle */}
@@ -372,7 +357,7 @@ export default function Settlement() {
             <p className="mt-1 text-2xl font-bold text-indigo-900">
               {formatNPR(totalToSettle)}
             </p>
-            <p className="mt-2 text-[11px] text-slate-400">Total debtor obligations</p>
+            <p className="mt-2 text-[11px] text-slate-500">Total debtor obligations</p>
           </article>
 
           {/* Reimbursed So Far */}
@@ -396,10 +381,10 @@ export default function Settlement() {
             <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
               Remaining Due
             </p>
-            <p className="mt-1 text-2xl font-bold text-rose-600">
+            <p className="mt-1 text-2xl font-bold text-rose-700">
               {formatNPR(totalRemaining)}
             </p>
-            <p className="mt-2 text-[11px] text-slate-400">
+            <p className="mt-2 text-[11px] text-slate-500">
               {totalRemaining === 0 ? "All cleared 🎉" : "Pending reimbursement"}
             </p>
           </article>
@@ -409,7 +394,7 @@ export default function Settlement() {
         <section aria-label="Who pays whom" className="mb-6 overflow-hidden rounded-3xl border border-zinc-200 bg-white p-4 shadow-xs md:p-6">
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <FaReceipt className="text-slate-400" />
+              <FaReceipt className="text-slate-500" />
               <h2 className="text-base font-semibold text-slate-900 md:text-lg">
                 Settlements: Who Owes Whom
               </h2>
@@ -460,7 +445,7 @@ export default function Settlement() {
                         <span className="font-bold text-sm text-slate-900">
                           {isDebtor ? "You" : s.fromName}
                         </span>
-                        <span className="text-xs text-slate-400 font-medium">owes</span>
+                        <span className="text-xs text-slate-500 font-medium">owes</span>
                         <span className="font-bold text-sm text-slate-900">
                           {isCreditor ? "You" : s.toName}
                         </span>
@@ -483,16 +468,16 @@ export default function Settlement() {
                       {/* Amounts Breakdown */}
                       <div className="flex items-center gap-4 text-xs">
                         <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-semibold">Due</span>
+                          <span className="text-slate-500 block text-[10px] uppercase font-semibold">Due</span>
                           <span className="font-semibold text-slate-700">{formatNPR(s.dueAmount)}</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-semibold">Received</span>
+                          <span className="text-slate-500 block text-[10px] uppercase font-semibold">Received</span>
                           <span className="font-semibold text-emerald-700">{formatNPR(s.paidAmount)}</span>
                         </div>
                         <div>
-                          <span className="text-slate-400 block text-[10px] uppercase font-semibold">Remaining</span>
-                          <span className={`font-bold ${isPaid ? "text-slate-500" : "text-rose-600"}`}>
+                          <span className="text-slate-500 block text-[10px] uppercase font-semibold">Remaining</span>
+                          <span className={`font-bold ${isPaid ? "text-slate-500" : "text-rose-700"}`}>
                             {formatNPR(s.remainingAmount)}
                           </span>
                         </div>
@@ -639,7 +624,7 @@ export default function Settlement() {
                             isCreditor
                               ? "text-emerald-700"
                               : isDebtor
-                              ? "text-rose-600"
+                              ? "text-rose-700"
                               : "text-slate-500"
                           }`}
                         >
@@ -727,7 +712,7 @@ export default function Settlement() {
                           <dt className="text-[10px] font-semibold text-slate-500 uppercase">Balance</dt>
                           <dd
                             className={`mt-0.5 font-bold ${
-                              isCreditor ? "text-emerald-700" : isDebtor ? "text-rose-600" : "text-slate-800"
+                              isCreditor ? "text-emerald-700" : isDebtor ? "text-rose-700" : "text-slate-800"
                             }`}
                           >
                             {isCreditor
@@ -777,7 +762,7 @@ export default function Settlement() {
                         <span className="font-bold text-sm text-slate-900">
                           {entry.fromName}
                         </span>
-                        <span className="text-slate-400">paid</span>
+                        <span className="text-slate-500">paid</span>
                         <span className="font-bold text-sm text-slate-900">
                           {entry.toName}
                         </span>
@@ -788,7 +773,7 @@ export default function Settlement() {
                       {entry.note && (
                         <p className="text-slate-500 italic">&ldquo;{entry.note}&rdquo;</p>
                       )}
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-slate-500">
                         {new Date(entry.createdAt).toLocaleDateString("en-US", {
                           month: "short",
                           day: "numeric",
@@ -855,7 +840,7 @@ export default function Settlement() {
               <button
                 type="button"
                 onClick={handleClosePaymentModal}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                className="text-slate-500 hover:text-slate-600 p-1"
               >
                 <FaTimes />
               </button>
@@ -869,7 +854,7 @@ export default function Settlement() {
                 <p>
                   <strong>Creditor:</strong> {selectedTransfer.toName}
                 </p>
-                <p className="mt-1 font-semibold text-rose-600">
+                <p className="mt-1 font-semibold text-rose-700">
                   Remaining Due: {formatNPR(selectedTransfer.remainingAmount)}
                 </p>
               </div>

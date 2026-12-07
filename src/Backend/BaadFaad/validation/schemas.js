@@ -30,10 +30,12 @@ export const invitationJoinBody = z.object({ inviteToken: z.string().min(40).max
 
 export const sessionCreateBody = z.object({ name: shortText(100), splitId: uuid });
 export const sessionIdParams = z.object({ sessionId: uuid });
+export const guestBody = z.object({ name: shortText(100) });
+export const guestParams = z.object({ sessionId: uuid, participantId: uuid });
 
 const splitEntry = z.object({
   _id: uuid.optional(), id: uuid.optional(), user: z.union([uuid, z.object({ _id: uuid }).passthrough()]).optional(), participant: z.union([uuid, z.object({ _id: uuid }).passthrough()]).optional(),
-  name: z.string().trim().max(100).optional(), email: email.optional(), amount: nonNegativeMoney.optional(), percentage: z.coerce.number().min(0).max(100).optional(),
+  name: z.string().trim().max(100).optional(), email: z.union([email, z.literal('')]).optional(), amount: nonNegativeMoney.optional(), percentage: z.coerce.number().min(0).max(100).optional(),
   items: z.array(z.object({ receiptItemId: uuid.optional(), _id: uuid.optional(), itemName: z.string().max(200).optional(), name: z.string().max(200).optional(), itemPrice: nonNegativeMoney.optional(), price: nonNegativeMoney.optional(), totalPrice: nonNegativeMoney.optional(), amount: nonNegativeMoney.optional(), quantity: z.coerce.number().positive().max(100000).optional() })).max(500).optional(),
 }).passthrough();
 export const splitCreateBody = z.object({ receiptId: uuid.optional(), splitType: z.enum(['equal', 'percentage', 'custom', 'item_based']).optional(), participants: z.array(splitEntry).max(100).optional(), breakdown: z.array(splitEntry).max(100).optional(), name: z.string().trim().max(100).optional(), totalAmount: nonNegativeMoney.optional() });

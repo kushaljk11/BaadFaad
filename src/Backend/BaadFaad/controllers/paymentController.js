@@ -55,6 +55,7 @@ export const initiatePayment = async (req, res) => {
     });
     if (reservation.status === 'duplicate') return res.status(409).json({ message: 'A payment already exists for this productId or idempotency key' });
     if (reservation.status === 'split-forbidden') return res.status(403).json({ message: 'You are not a participant in this split' });
+    if (reservation.status === 'nothing-due') return res.status(400).json({ message: 'You have nothing left to pay on this split' });
     if (reservation.status === 'amount-exceeds-due') return res.status(400).json({ message: 'Payment amount exceeds the outstanding balance' });
     if (reservation.status !== 'reserved') return res.status(401).json({ message: 'User not found' });
     reserved = true;

@@ -104,7 +104,7 @@ export default function PaymentSuccess() {
             Your transaction was processed, but we couldn't confirm the final status. If
             amount was deducted, it will reconcile automatically.
           </p>
-          <p className="text-xs font-mono text-slate-400">Ref: {productId || "Unknown"}</p>
+          <p className="text-xs font-mono text-slate-500">Ref: {productId || "Unknown"}</p>
           <LoadingButton fullWidth onClick={() => navigate("/dashboard")}>
             Return to Dashboard
           </LoadingButton>
